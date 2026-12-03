@@ -291,6 +291,27 @@ class AntiBotEpisodeTests(unittest.TestCase):
         b.notifier.notify_alert.assert_not_called()
 
 
+class TemperingSquadTests(unittest.TestCase):
+    @staticmethod
+    def card(cid, base, atk, hp, tower=0, **kw):
+        return dict(id=cid, card_id=base, card_name=f"c{cid}", battle_attack=atk, battle_health=hp, tower_level=tower, **kw)
+
+    def test_strong_cards_without_tempering_go_first_then_the_strongest_tempered(self):
+        from engine import tempering_squad
+        inv = [self.card(1, 1, 204, 1480, 371), self.card(2, 2, 186, 1500, 371),   # tempered aces
+               self.card(3, 3, 182, 1470), self.card(4, 4, 195, 1310),               # strong, untempered
+               self.card(5, 5, 100, 900), self.card(6, 3, 190, 1500),                # weak; same card as #3
+               self.card(7, 7, 170, 1400, in_trade=True)]
+        inv += [self.card(i, i, 140, 1100, 120) for i in range(10, 15)]               # middling tempered: #5 is no deck card
+        ids = [c["id"] for c in tempering_squad(inv)]
+        self.assertEqual(set(ids[:2]), {6, 4})          # untempered first; of two copies of card 3 the stronger one
+        self.assertEqual(set(ids[2:]), {1, 2})          # then the strongest tempered; the traded card is out
+
+    def test_too_few_usable_cards_keeps_the_site_squad(self):
+        from engine import tempering_squad
+        self.assertIsNone(tempering_squad([self.card(1, 1, 200, 1400)]))
+
+
 class StreakRestoreTests(unittest.TestCase):
     def run_restore(self, settings, profile):
         b = bot()

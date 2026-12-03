@@ -118,8 +118,8 @@ class SeasonalWatchMixin:
 
 
 # Pages whose scripts are scanned for new site features (achievement easter eggs, event scripts).
-SITE_WATCH_PAGES = ("/", "/balance", "/battle", "/halloween/quest", "/event/pack")
-SITE_WATCH_INTERVAL_SEC = 6 * 3600
+SITE_WATCH_PAGES = ("/", "/balance", "/battle", "/tower")
+SITE_WATCH_INTERVAL_SEC = 3600  # new scripts on a site update were reported up to 6 h late
 ACHIEVEMENT_RE = re.compile(r"/achievements/[\w-]+")
 
 

@@ -93,6 +93,26 @@ def rerolled_out_of_squad(page_ids, saved_ids):
     return missing <= rerolled
 
 
+TEMPER_CAP = 100  # Tempering levels that count in arena and cup fights: +0.2% ATK and HP each, +20% at most
+
+
+def tempering_squad(inventory, exclude=(), size=4):
+    """Tower squad that tempers the strongest awakened cards still under the fight cap first (Tempering
+    stays on a card, so +20% in arena and cup once it reaches 100), then the strongest tempered cards
+    to keep the expedition strong. Distinct cards only; None when fewer than `size` are usable."""
+    cards = [c for c in inventory if c.get("battle_attack") and c.get("battle_health")
+             and not c.get("in_trade") and int(c["id"]) not in exclude]
+    tempered = lambda c: min(c.get("tower_level") or 0, TEMPER_CAP)
+    power = lambda c: c["battle_attack"] * c["battle_health"] * (1 + tempered(c) * 0.002) ** 2
+    strongest = sorted(cards, key=power, reverse=True)
+    picked, bases = [], set()
+    for c in [c for c in strongest[:8] if tempered(c) < TEMPER_CAP] + strongest:
+        if len(picked) < size and c["card_id"] not in bases:
+            picked.append(c)
+            bases.add(c["card_id"])
+    return picked if len(picked) == size else None
+
+
 def tower_downtime_hours(now_msk, hours, cup=True):
     """Expected wait after the squad returns until the bot sends it again.
 
@@ -2998,6 +3018,15 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 elif rerolled_out_of_squad(card_ids, saved_squad):
                     card_ids = saved_squad  # the awakening reroll took a card out of the squad on the site
 
+                site_squad = list(card_ids)
+                if card_ids and DataManager.get_setting("tower_temper_rotation", True):
+                    rerolling = {int(c["card_user_id"]) for c in (DataManager.get_setting("awaken_reroll") or {}).get("cards") or []}
+                    squad = tempering_squad((self.management_state() or {}).get("inventory") or [], exclude=rerolling)
+                    if squad and sorted(int(c["id"]) for c in squad) != sorted(card_ids):
+                        card_ids = [int(c["id"]) for c in squad]
+                        self.log("🏰 Башня: отряд для Закалки — " + ", ".join(
+                            f"{c['card_name']} ({min(c.get('tower_level') or 0, TEMPER_CAP)}/{TEMPER_CAP})" for c in squad))
+
                 if card_ids:
                     DataManager.set_setting("tower_squad", card_ids)
 
@@ -3030,7 +3059,14 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         "resonance_offer_token": "",
                         "resonance_accept": 0
                     }
-                    payload = self._plan_tower_expedition(root, soup, payload)
+                    planned = self._plan_tower_expedition(root, soup, payload)
+                    if planned is None and site_squad and sorted(card_ids) != sorted(site_squad) and not self._module_cancelled():
+                        # the tempering squad is too weak for every offered expedition: keep the old one this time
+                        self.log("🏰 Башня: отряд для Закалки пока не тянет ни один безопасный поход — отправляю прежний")
+                        card_ids = site_squad
+                        DataManager.set_setting("tower_squad", card_ids)
+                        planned = self._plan_tower_expedition(root, soup, dict(payload, card_user_ids=card_ids))
+                    payload = planned
                     if payload is None or self._module_cancelled():
                         return None
                     duration_mins = payload["duration_minutes"]
