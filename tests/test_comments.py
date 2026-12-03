@@ -40,6 +40,22 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(data["sticker_id"], "8336")     # 9999 is bought but not a thank-you sticker
         self.assertEqual(settings["comment_day"]["chapters"], ["2235"])
 
+    def test_stickers_picked_in_buffy_replace_the_thank_you_list(self):
+        import time
+        settings = {"comments_enabled": True, "comment_sticker_pick": ["9999"],
+                    "owned_stickers": {"at": time.time(), "ids": ["8336", "9999"]}}
+        self.assertEqual(self.run_once(settings).session.post.call_args.kwargs["data"]["sticker_id"], "9999")
+        settings = {"comments_enabled": True, "comment_sticker_pick": [],
+                    "owned_stickers": {"at": time.time(), "ids": ["8336"]}}
+        self.assertEqual(self.run_once(settings).session.post.call_args.kwargs["data"]["sticker_id"], "")
+
+    def test_phrases_picked_in_buffy_are_used(self):
+        import time
+        settings = {"comments_enabled": True, "comment_sticker_pick": [], "comment_phrase_pick": ["Огонь, спасибо!"],
+                    "owned_stickers": {"at": time.time(), "ids": ["8336"]}}
+        data = self.run_once(settings).session.post.call_args.kwargs["data"]
+        self.assertEqual((data["text"], data["sticker_id"]), ("Огонь, спасибо!", ""))
+
     def test_without_thank_you_stickers_a_short_phrase_is_sent(self):
         import time
         from engine import THANKS_PHRASES

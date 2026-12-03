@@ -163,7 +163,9 @@ def run(start_minimized=False):
     # The installer replaces our files, so quit as soon as it is running
     api._updater = Updater(
         # Never restart a working bot into an update during the evening cup (19-22 MSK): it would drop a live fight
-        auto_enabled=lambda: DataManager.get_setting("app_auto_update", True) and not (_cup_hours() and api.is_running()),
+        # nor in the middle of an awakening or seal reroll the user started
+        auto_enabled=lambda: DataManager.get_setting("app_auto_update", True) and not (_cup_hours() and api.is_running())
+        and not any(api._manual.get(m, {}).get("state") == "running" for m in ("awaken", "seals")),
         on_install=quit_app,
     )
 

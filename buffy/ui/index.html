@@ -298,20 +298,73 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
 .chip.active { background: rgba(var(--glow-rgb), 0.18); color: var(--text); border-color: rgba(var(--glow-rgb), 0.5); }
 
 /* ---------- modules ---------- */
-#modules-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (max-width: 900px) { #modules-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Two independent columns: opening one card pushes only its own column, so no empty gaps */
+#modules-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 #modules-grid .mod.soon { grid-column: 1 / -1; }
+.mod-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 900px) {
+  #modules-grid { grid-template-columns: minmax(0, 1fr); }
+  .mod-col { display: contents; }
+  #modules-grid .mod { order: var(--i); }
+}
+.mod { animation: mod-in .35s cubic-bezier(.2,.7,.3,1) backwards; animation-delay: calc(var(--i) * 25ms);
+  transition: border-color .2s, box-shadow .2s, transform .2s; }
+.mod:hover { border-color: var(--border-strong); box-shadow: 0 6px 24px rgba(0,0,0,.25); transform: translateY(-1px); }
+@keyframes mod-in { from { opacity: 0; transform: translateY(8px); } }
+.mod .emoji { transition: filter .25s, opacity .25s, transform .25s; }
+.mod:hover .emoji { transform: scale(1.06) rotate(-3deg); }
+/* A module that is switched off reads as resting */
+.mod:has(.mod-head .switch input:not(:checked)) .emoji { filter: grayscale(1); opacity: .55; }
+.mod:has(.mod-head .switch input:not(:checked)) .body h3 { color: var(--muted); }
+.mod .body h3 { transition: color .25s; }
+/* Smooth open and close of "Как это работает" (Chromium 131+; older engines just snap) */
+.mod .more { interpolate-size: allow-keywords; }
+.mod .more::details-content { block-size: 0; overflow: hidden; opacity: 0;
+  transition: block-size .3s cubic-bezier(.2,.7,.3,1), opacity .25s, content-visibility .3s allow-discrete; }
+.mod .more[open]::details-content { block-size: auto; opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .mod, .mod .emoji, .mod .more::details-content, .mod .more summary::before { animation: none; transition: none; }
+  .mod:hover, .mod:hover .emoji { transform: none; }
+}
 .mod { display: flex; flex-direction: column; gap: 12px; }
 .mod-head { display: flex; gap: 14px; align-items: flex-start; }
 .mod-head > .switch, .mod-head > .always, .mod-head > .soon-badge { margin-top: 9px; align-self: flex-start; }
 .mod .always { flex: none; height: 26px; box-sizing: border-box; display: inline-flex; align-items: center; font-size: 12px; color: var(--faint); border: 1px solid var(--border); border-radius: 99px; padding: 0 10px; }
 .mod .more summary { cursor: pointer; color: var(--link); font-size: 13px; font-weight: 600; list-style: none; user-select: none; }
 .mod .more summary::-webkit-details-marker { display: none; }
-.mod .more summary::before { content: "▸ "; }
-.mod .more[open] summary::before { content: "▾ "; }
+.mod .more summary::before { content: "▸"; display: inline-block; margin-right: 6px; transition: transform .25s; }
+.mod .more[open] summary::before { transform: rotate(90deg); }
 .mod .more p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .mod-run { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: auto; min-height: 34px; padding-top: 12px; border-top: 1px solid var(--border); }
 .mod-note { font-size: 13px; color: var(--faint); }
+.sticker-box { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--muted); }
+.sticker-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.sticker-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.sticker-row img { width: 64px; height: 64px; object-fit: contain; border-radius: 10px; background: rgba(255,255,255,0.04); padding: 4px; transition: transform .2s; }
+.sticker-pick { position: relative; padding: 0; border: 2px solid transparent; border-radius: 12px; background: none; cursor: pointer; opacity: .45; filter: grayscale(.7); transition: opacity .2s, filter .2s, border-color .2s, transform .2s; }
+.sticker-pick:hover { opacity: .8; transform: translateY(-2px); }
+.sticker-pick.on { opacity: 1; filter: none; border-color: rgba(var(--pink-rgb), .8); }
+.sticker-pick.on::after { content: "✓"; position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: var(--accent); }
+.sticker-pick img { display: block; }
+.sticker-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#sticker-zoom { position: fixed; z-index: 1000; width: 220px; height: 250px; box-sizing: border-box; padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: var(--surface-2, #1c1a26); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: 0 16px 40px rgba(0,0,0,.5);
+  pointer-events: none; opacity: 0; transform: scale(.92); transition: opacity .15s, transform .15s; }
+#sticker-zoom.show { opacity: 1; transform: none; }
+#sticker-zoom img { width: 200px; height: 200px; object-fit: contain; }
+#sticker-zoom span { font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { #sticker-zoom { transition: none; } }
+.sticker-head { margin: 4px 0 0; font-size: 13px; font-weight: 650; color: var(--text); }
+.phrase-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.phrase-pick { display: inline-flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 99px; opacity: .55; transition: opacity .2s, border-color .2s, background .2s; }
+.phrase-pick.on { opacity: 1; border-color: rgba(var(--pink-rgb), .8); background: rgba(var(--pink-rgb), .12); }
+.phrase-pick button { background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; padding: 5px 12px; }
+.phrase-pick .phrase-del { padding: 5px 10px 5px 0; color: var(--faint); }
+.phrase-pick .phrase-del:hover { color: var(--error); }
+.phrase-add { display: flex; gap: 8px; width: 100%; }
+.phrase-add input { flex: 1; min-width: 0; }
+.sticker-id { font-size: 12px; color: var(--faint); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.sticker-phrases { margin: 0; padding-left: 18px; line-height: 1.6; }
 .mod-note a { color: var(--link); font-weight: 600; cursor: pointer; text-decoration: none; }
 .mod-note a:hover { text-decoration: underline; }
 .run-result { font-size: 13px; color: var(--muted); }
@@ -604,7 +657,7 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
           </div>
           <div class="card" style="margin-top:18px">
             <h3>2. Какие печати подходят</h3>
-            <p class="lead">Выбери одну или несколько. Подсказки — по 3,5 тыс. боёв арены и кубка: как часто печать стоит у соперников и выигрывает ли она чаще, чем обещает сила колоды. Сила самой колоды влияет намного сильнее любой печати.</p>
+            <p class="lead">Выбери одну или несколько. Подсказки — по 34 тыс. боёв арены и кубка (на 4 декабря 2026): как часто печать стоит у соперников и выигрывает ли она чаще, чем обещает сила колоды. Сила самой колоды влияет намного сильнее любой печати.</p>
             <div class="seal-chips" id="seal-chips"></div>
             <p class="reroll-odds" id="seal-odds"></p>
             <div class="field" style="max-width:320px"><label for="seal-limit">Потратить не больше, эссенции (0 — без лимита)</label>
@@ -918,6 +971,9 @@ const MODULES = [
   { key: "battles_enabled", run: "arena", emoji: "⚔️", title: "Арена",
     text: "Собирает самую сильную колоду, проводит бои и открывает сундуки.",
     more: "Примерно раз в полчаса Buffy заходит на арену. Колоду он подбирает сам: смотрит на атаку, здоровье, печати и энергию карт. Карта, у которой меньше 10 энергии, не может биться, а энергия восстанавливается со временем — поэтому уставшие карты он временно меняет на отдохнувшие. Бьётся, пока за бои дают эссенцию, открывает боевые сундуки, а слабые карты может пробуждать и перековывать за эссенцию." },
+  { key: "arena_rank_mode", note: "Работает только при включённой Арене", emoji: "📈", title: "Бои за рейтинг",
+    text: "Эссенция за бои кончается примерно после 30 боёв в день. Если включено, Арена дерётся и дальше — ради ранга.",
+    more: "Эссенция за бои кончается примерно после 30 боёв в день (предел 1000). Дальше Buffy продолжает драться ради рейтинга: победа даёт +25, поражение −25, за ранг в конце недели — награды. Это сотни боёв в день. Если ранг тебе не важен, выключи: Buffy будет драться только пока бои что-то дают, и отдыхать до следующего дня." },
   { key: "arena_auto_awaken", note: "Если включено — сам, не чаще раза в 6 часов", emoji: "✨", title: "Пробуждение карт",
     text: "Тратит бесплатные пробуждения на новые карты. По умолчанию выключено.",
     more: "Пробуждение превращает карту из коллекции в боевую — у неё появляются атака, здоровье и шанс крита. Buffy тратит на это бесплатные попытки и энергию пробуждения (до 3 карт раз в 6 часов) и выбирает карты, которых ещё нет в боевой коллекции. Отменить пробуждение нельзя, поэтому включай, только если хочешь, чтобы он делал это сам." },
@@ -927,6 +983,9 @@ const MODULES = [
   { key: "reading_enabled", run: "reading", emoji: "📖", title: "Чтение глав",
     text: "Читает главы ради бонусных карт (до 10 в день) и квеста на 75 глав.",
     more: "За чтение сайт выдаёт до 10 бонусных карт в день: новая карта становится доступна примерно раз в 45–60 минут. Buffy читает главы, пока карта не выпадет, а заодно закрывает дневной квест на 75 глав. Между главами он делает паузы, как живой читатель, чтобы главы засчитывались. Ручной запуск — один проход: прочитает, что можно сейчас, и скажет, когда будет следующая карта. У новых аккаунтов сайт ставит для карт дополнительные условия: если карты не падают, Buffy заметит это и до следующего дня будет читать только 75 глав — за них сайт даёт алмазы (5 💎 за каждые 5 глав)." },
+  { key: "comments_enabled", note: "⚠️ Правила сайта считают такие комментарии спамом: возможен бан от 1 до 7 дней", emoji: "💬", title: "Комментарии", stickers: true,
+    text: "Пишет «спасибо» со стикером под прочитанными главами ради задания на 13 комментариев (+7 💎 за каждый). По умолчанию выключено.",
+    more: "Под каждой главой — не больше одного комментария, под одним тайтлом — не больше 3 в день, между комментариями пауза 30–60 минут. Если Buffy читает один тайтл, комментарии идут и под главы других тайтлов из истории чтения, но никогда — под тайтлы из твоих закладок. Правила MangaBuff прямо называют «спасибо» и «спасибо за главу» спамом и наказывают баном от 1 до 7 дней. Включай, только если готов к этому риску." },
   { key: "tower_enabled", run: "tower", emoji: "🏰", title: "Башня Разлома",
     text: "Забирает награды экспедиций, снова отправляет отряд и качает штаб.",
     more: "Когда отряд возвращается из экспедиции, Buffy забирает награду (алмазы и кристаллы) и сразу отправляет его снова — в самую выгодную безопасную экспедицию с шансом успеха от 70%. Лишние кристаллы вкладывает в Штаб Башни. Один раз нужно выбрать отряд на сайте, дальше всё сам." },
@@ -936,7 +995,7 @@ const MODULES = [
   { key: "club_enabled", run: "club", emoji: "🏛️", title: "Клуб",
     text: "Вносит кристаллы в клуб и следит, не нужна ли клубу твоя карта.",
     textTg: "Вносит кристаллы в клуб и пишет в Telegram, если клубу нужна твоя карта.",
-    more: "Примерно раз в полчаса Buffy вносит твои личные кристаллы в клуб — это опыт и очки для клуба. Если клуб просит карту, которая есть в твоей коллекции, он напишет об этом в журнале. С конца октября 2026 сайт закрыл страницу вкладов проверкой браузера: пока она стоит, Buffy заглядывает раз в день и напоминает внести кристаллы вручную (Мой клуб → Вклад).",
+    more: "Примерно раз в полчаса Buffy вносит твои личные кристаллы в клуб — это опыт и очки для клуба. Если клуб просит карту, которая есть в твоей коллекции, он напишет об этом в журнале. Если сайт закроет страницу вкладов проверкой браузера, Buffy отложит вклады до следующего дня и напомнит внести кристаллы вручную (Мой клуб → Вклад).",
     moreNoTg: TG_HINT },
 ];
 const PAGES = {
@@ -990,7 +1049,7 @@ function mockApi() {
     cover: "https://mangabuff.ru/img/covers/54.jpg", cover_video: "https://mangabuff.ru/img/covers/54.mp4" };
   let status = "stopped", seq = 0, logs = [], onboarded = false, manual = {}, settings = {
     battles_enabled: true, arena_cup_enabled: true, tower_enabled: true, reading_enabled: true,
-    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, login_streak_restore: false,
+    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true,
     tg_enabled: false, tg_token: "", tg_chat_id: "", tg_night_mode: true, tg_silent_all: false,
     proxy: "", app_start_bot_on_launch: true, app_close_action: "ask", app_auto_update: true, autostart_windows: false,
   };
@@ -1022,6 +1081,9 @@ function mockApi() {
     seal_odds: async (s) => ({ odds: Math.min(0.9, s.length * 0.07) }), seal_state: async () => ({ goal: null, essence: null }),
     seal_essence: async () => ({ ok: true, left: 5200, at: Date.now() / 1000 }),
     seal_start: async () => ({ ok: true }), seal_stop: async () => ({ ok: true }), seal_resume: async () => ({ ok: true }),
+    comment_stickers: async () => ({ ok: true, total: 35, custom: false, phrases: [{ text: "Спасибо за главу!", on: false, custom: false }], stickers: [{ id: "8336", image: "", thanks: true, on: true }, { id: "7461", image: "", thanks: false, on: false }] }),
+    set_comment_stickers: async () => ({ ok: true }),
+    set_comment_phrases: async () => ({ ok: true }),
     seal_info: async () => ({ 14: { name: "Печать уворота", short: "20% шанс уклониться" }, 2: { name: "Печать ярости", short: "+30% атаки ниже 50% HP" } }),
     reroll_owned: async () => ({ cards: [
       { id: 1, name: "Ведьма", manga: "Ведьмак", rank: "H", copy: 612, awake: true, attack: 173, health: 1470, crit: 21, seal: 14,
@@ -1641,8 +1703,8 @@ function tgConnected() { return !!(settings.tg_token && settings.tg_chat_id); }
 
 function renderModules() {
   const tg = tgConnected() && settings.tg_enabled;
-  $("#modules-grid").innerHTML = MODULES.map((m) => `
-    <div class="card mod${m.soon ? " soon" : ""}" data-mod="${m.run || ""}">
+  const card = (m, i) => `
+    <div class="card mod${m.soon ? " soon" : ""}" data-mod="${m.run || ""}" style="--i:${i}">
       <div class="mod-head">
         <div class="emoji">${m.emoji}</div>
         <div class="body"><h3>${m.title}</h3><p>${tg && m.textTg ? m.textTg : m.text}</p></div>
@@ -1651,15 +1713,108 @@ function renderModules() {
           : `<span class="always">Всегда</span>`}
       </div>
       <details class="more"><summary>Как это работает</summary><p>${m.more}${!tg && m.moreNoTg ? m.moreNoTg : ""}</p></details>
+      ${m.stickers ? `<details class="more stickers"><summary>Что писать под главами</summary><div class="sticker-box">Загружаю…</div></details>` : ""}
       <div class="mod-run">
         ${m.run ? `<button class="btn small" data-run="${m.run}">▶ Запустить сейчас</button>
         <span class="run-result" id="run-${m.run}"></span>`
           : `<span class="mod-note">${m.note || ""}</span>`}
       </div>
-    </div>`).join("");
+    </div>`;
+  const items = MODULES.map((m, i) => [m, i]);
+  const cols = [0, 1].map((c) => items.filter(([m, i]) => !m.soon && i % 2 === c).map(([m, i]) => card(m, i)).join(""));
+  $("#modules-grid").innerHTML = items.filter(([m]) => m.soon).map(([m, i]) => card(m, i)).join("")
+    + cols.map((html) => `<div class="mod-col">${html}</div>`).join("");
   $$("[data-run]").forEach((b) => b.addEventListener("click", () => runModule(b.dataset.run)));
+  $$(".more.stickers").forEach((d) => d.addEventListener("toggle", () => d.open && loadStickers(d.querySelector(".sticker-box"))));
   renderManual(lastManual);
   bindSwitches();
+}
+
+/* Big preview of a sticker under the cursor: the 64px tiles are too small to read */
+function showStickerZoom(img) {
+  let z = document.getElementById("sticker-zoom");
+  if (!z) {
+    z = document.createElement("div");
+    z.id = "sticker-zoom";
+    z.innerHTML = `<img alt=""><span></span>`;
+    document.body.appendChild(z);
+  }
+  const tile = img.closest(".sticker-pick");
+  z.querySelector("img").src = img.src;
+  z.querySelector("span").textContent = tile.getAttribute("aria-label") + (tile.classList.contains("on") ? " · ставится" : " · не ставится");
+  const r = tile.getBoundingClientRect(), w = 220, h = 250;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+  const top = r.top - h - 10 >= 8 ? r.top - h - 10 : Math.min(r.bottom + 10, innerHeight - h - 8);
+  z.style.left = left + "px";
+  z.style.top = top + "px";
+  z.classList.add("show");
+}
+function hideStickerZoom() { document.getElementById("sticker-zoom")?.classList.remove("show"); }
+
+async function loadStickers(box, refresh = false) {
+  box.textContent = "Загружаю…";
+  let r;
+  try { r = await api.comment_stickers(refresh); } catch (e) { r = { ok: false, error: String(e) }; }
+  if (!r.ok) { box.innerHTML = `<p class="sticker-note">${esc(r.error)}</p>`; return; }
+  const tile = (s) => `<button type="button" class="sticker-pick${s.on ? " on" : ""}" data-id="${esc(s.id)}" aria-label="Стикер №${esc(s.id)}${s.thanks ? " — спасибо" : ""}">`
+    + (s.image ? `<img src="${esc(s.image)}" alt="" loading="lazy">` : `<span class="sticker-id">№${esc(s.id)}</span>`) + `</button>`;
+  const chip = (t) => `<span class="phrase-pick${t.on ? " on" : ""}" data-text="${esc(t.text)}" data-custom="${t.custom ? 1 : ""}">`
+    + `<button type="button" class="phrase-toggle">${esc(t.text)}</button>`
+    + (t.custom ? `<button type="button" class="phrase-del" title="Удалить фразу">×</button>` : "") + `</span>`;
+  box.innerHTML = `<p class="sticker-note">Buffy берёт под каждую главу случайно что-то одно из отмеченного: стикер или фразу. Подряд одно и то же не повторяет.</p>`
+    + `<h4 class="sticker-head">Стикеры</h4>`
+    + (r.stickers.length ? `<div class="sticker-row">${r.stickers.map(tile).join("")}</div>`
+      : `<p class="sticker-note">Купленных паков со стикерами нет.</p>`)
+    + `<h4 class="sticker-head">Фразы</h4><div class="phrase-row">${r.phrases.map(chip).join("")}</div>`
+    + `<form class="phrase-add"><input class="input" type="text" maxlength="200" placeholder="Своя фраза, например «Спасибо за перевод ❤️»"><button class="btn small" type="submit">Добавить</button></form>`
+    + `<p class="sticker-note sticker-count"></p>`
+    + `<div class="sticker-actions"><button class="btn small" type="button" data-act="refresh">↻ Обновить стикеры с сайта</button>`
+    + `<button class="btn small ghost" type="button" data-act="reset"${r.custom ? "" : " hidden"}>Как было по умолчанию</button></div>`;
+  const reset = box.querySelector('[data-act="reset"]');
+  const count = () => {
+    const st = box.querySelectorAll(".sticker-pick.on").length, ph = box.querySelectorAll(".phrase-pick.on").length;
+    box.querySelector(".sticker-count").textContent = st + ph
+      ? `Отмечено: стикеров ${st}, фраз ${ph}` : "Ничего не отмечено — Buffy будет писать фразы по умолчанию";
+  };
+  const savePhrases = async () => {
+    const all = [...box.querySelectorAll(".phrase-pick")];
+    await api.set_comment_phrases(all.filter((x) => x.classList.contains("on")).map((x) => x.dataset.text),
+      all.filter((x) => x.dataset.custom).map((x) => x.dataset.text));
+    reset.hidden = false; count();
+  };
+  const bindChip = (el) => {
+    el.querySelector(".phrase-toggle").addEventListener("click", () => { el.classList.toggle("on"); savePhrases(); });
+    el.querySelector(".phrase-del")?.addEventListener("click", () => { el.remove(); savePhrases(); });
+  };
+  count();
+  box.querySelectorAll(".sticker-pick").forEach((b) => b.addEventListener("click", async () => {
+    b.classList.toggle("on");
+    count();
+    await api.set_comment_stickers([...box.querySelectorAll(".sticker-pick.on")].map((x) => x.dataset.id));
+    reset.hidden = false;
+  }));
+  box.querySelectorAll(".phrase-pick").forEach(bindChip);
+  box.querySelectorAll(".sticker-pick img").forEach((img) => {
+    img.addEventListener("mouseenter", () => showStickerZoom(img));
+    img.addEventListener("mouseleave", hideStickerZoom);
+  });
+  box.querySelector(".phrase-add").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = e.target.querySelector("input"), text = input.value.replace(/\s+/g, " ").trim();
+    if (!text || [...box.querySelectorAll(".phrase-pick")].some((x) => x.dataset.text === text)) { input.value = ""; return; }
+    const row = box.querySelector(".phrase-row");
+    row.insertAdjacentHTML("beforeend", chip({ text, custom: true, on: true }));
+    bindChip(row.lastElementChild);
+    input.value = "";
+    savePhrases();
+  });
+  box.querySelector('[data-act="refresh"]').addEventListener("click", () => loadStickers(box, true));
+  reset.addEventListener("click", async () => {
+    const custom = [...box.querySelectorAll(".phrase-pick")].filter((x) => x.dataset.custom).map((x) => x.dataset.text);
+    await api.set_comment_stickers(null);
+    await api.set_comment_phrases(null, custom);
+    loadStickers(box);
+  });
 }
 
 let lastManual = {}, curModule = "";

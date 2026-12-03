@@ -43,8 +43,10 @@ SETTINGS = {
     "ads_enabled": True,
     "club_enabled": True,
     "auto_upgrade": True,
+    "arena_rank_mode": True,  # keep fighting for rating after the daily essence runs out
     "arena_auto_awaken": False,
     "login_streak_restore": False,  # spends 70 diamonds per missed day
+    "comments_enabled": False,  # the site rules call "thanks" comments spam (1-7 day ban)
     "seasonal_watch_enabled": True,
     # telegram
     "tg_enabled": False,
@@ -715,6 +717,56 @@ class BuffyApi:
                 self._on_status_change(status)
             except Exception:
                 pass
+
+    def comment_stickers(self, refresh=False):
+        """Thank-you stickers this account bought (what the comments module posts), with pictures."""
+        from engine import THANKS_PHRASES, THANKS_STICKERS, MangaMinerBot
+
+        cached = DataManager.get_setting("owned_stickers") or {}
+        if refresh or "images" not in cached:
+            if not DataManager.has_login():
+                return {"ok": False, "error": "Сначала войди в аккаунт"}
+            bot = MangaMinerBot(log_callback=lambda *_: None, progress_callback=lambda *_: None,
+                                stats_callback=lambda **_: None)
+            try:
+                if not (bot.validate_session() and bot._validate_session_with_server()):
+                    return {"ok": False, "error": "Не удалось открыть сайт — попробуй позже"}
+                bot._owned_stickers(force=True)
+            except Exception as e:
+                return {"ok": False, "error": f"Не удалось загрузить стикеры: {e}"}
+            cached = DataManager.get_setting("owned_stickers") or {}
+            if "images" not in cached:
+                return {"ok": False, "error": "Сайт не отдал список стикеров — попробуй позже"}
+        images = cached["images"]
+        picked = DataManager.get_setting("comment_sticker_pick")
+        chosen = set(picked) if isinstance(picked, list) else set(THANKS_STICKERS)
+        # thank-you stickers first, then the rest of the bought packs
+        order = sorted(images, key=lambda s: (s not in THANKS_STICKERS, int(s) if s.isdigit() else 0))
+        stickers = [{"id": s, "image": "https://mangabuff.ru" + images[s] if images.get(s) else "",
+                     "thanks": s in THANKS_STICKERS, "on": s in chosen} for s in order]
+        phrase_pick = DataManager.get_setting("comment_phrase_pick")
+        custom = [t for t in DataManager.get_setting("comment_phrases_custom") or [] if t not in THANKS_PHRASES]
+        any_sticker = any(x["on"] for x in stickers)
+        phrases = [{"text": t, "custom": t in custom,
+                    "on": t in phrase_pick if isinstance(phrase_pick, list) else not any_sticker}
+                   for t in list(THANKS_PHRASES) + custom]
+        return {"ok": True, "stickers": stickers, "phrases": phrases, "total": len(THANKS_STICKERS),
+                "custom": isinstance(picked, list) or isinstance(phrase_pick, list)}
+
+    def set_comment_phrases(self, picked, custom):
+        """Phrases the comments module may write: the chosen ones and the person's own (kept even when off)."""
+        clean = lambda items: list(dict.fromkeys(" ".join(str(t).split())[:200] for t in items or [] if str(t).strip()))[:30]
+        DataManager.set_setting("comment_phrases_custom", clean(custom))
+        DataManager.set_setting("comment_phrase_pick", None if picked is None else clean(picked))
+        return {"ok": True}
+
+    def set_comment_stickers(self, ids):
+        """Which bought stickers the comments module may post; None goes back to the thank-you list."""
+        if ids is None:
+            DataManager.set_setting("comment_sticker_pick", None)
+        else:
+            DataManager.set_setting("comment_sticker_pick", sorted({str(i) for i in ids if str(i).isdigit()}))
+        return {"ok": True}
 
     def is_running(self):
         # A one-off module run counts too, so the tray offers to stop it instead of a start that is refused

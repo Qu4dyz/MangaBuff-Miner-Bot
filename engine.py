@@ -67,12 +67,13 @@ ARENA_BATCH_SECONDS = 12 * 60
 # ==========================================
 # BOT ENGINE
 # ==========================================
-# Every plain "спасибо"/"благодарю"/"thank you" sticker on the site (all 186 packs reviewed by eye, 2026-10-31);
+# Every plain "спасибо"/"благодарю"/"thank you" sticker on the site (186 packs reviewed by eye 2026-10-31, 27 more 2026-12-04);
 # "спасибо за обмен/заявку" and sarcastic ones are left out. Hearts last as a soft fallback. Only bought packs work.
 THANKS_STICKERS = (
     "7868", "7812", "7449", "7962", "7825", "7155", "7414", "7999", "8174", "8210", "8236", "8259",
     "8319", "8377", "7483", "7590", "7670", "8421", "7108", "8336", "4188", "4614", "4447",
     "7463", "8337",
+    "8443", "8538", "8560", "8633", "8657", "8677", "8801", "8831", "8838", "8905",
 )
 THANKS_PHRASES = ("Спасибо за главу!", "Спасибо за перевод!", "Спасибо!", "Благодарю за главу", "Спасибо, ждём продолжения")
 
@@ -2068,10 +2069,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         # 6 reads in a row without a drop: the site gives none now, don't read for nothing
         return day["n"] < EVENT_CANDY_DROPS and day.get("misses", 0) < 6
 
-    def _owned_stickers(self):
-        """Sticker ids from the packs this account bought, refreshed once a day."""
+    def _owned_stickers(self, force=False):
+        """Sticker ids from the packs this account bought, refreshed once a day (images kept for Buffy)."""
         cached = DataManager.get_setting("owned_stickers") or {}
-        if time.time() - float(cached.get("at", 0)) < 24 * 3600:
+        if not force and time.time() - float(cached.get("at", 0)) < 24 * 3600:
             return set(cached.get("ids", []))
         headers = {"X-CSRF-TOKEN": self.csrf_token, "X-Requested-With": "XMLHttpRequest"}
 
@@ -2088,13 +2089,16 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             packs = [re.search(r'data-page="(\d+)"', nav).group(1)
                      for nav in re.findall(r'<button[^>]*sticker__pack-item[^>]*>.*?</button>', picker, re.S)
                      if "pack-badge--owned" in nav and re.search(r'data-page="(\d+)"', nav)]
-            ids = set()
+            images = {}
             for pack in packs:
-                ids |= set(re.findall(r'class="sticker__item"[^>]*data-id="(\d+)"', content(f"https://mangabuff.ru/stickers/{pack}")))
+                for tag in re.findall(r'<button[^>]*class="sticker__item"[^>]*>', content(f"https://mangabuff.ru/stickers/{pack}")):
+                    sid, img = re.search(r'data-id="(\d+)"', tag), re.search(r'data-image="([^"]+)"', tag)
+                    if sid:
+                        images[sid.group(1)] = img.group(1) if img else ""
         except Exception:
             return set(cached.get("ids", []))
-        DataManager.set_setting("owned_stickers", {"at": time.time(), "ids": sorted(ids)})
-        return ids
+        DataManager.set_setting("owned_stickers", {"at": time.time(), "ids": sorted(images), "images": images})
+        return set(images)
 
     def _comment_quest(self):
         """(done, total) of the daily comment quest on /balance, or None when it cannot be read."""
@@ -2181,11 +2185,14 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         if not quest or quest[0] >= quest[1]:
             return
         bought = self._owned_stickers()
-        owned = [s for s in THANKS_STICKERS if s in bought]
-        if owned:
-            text, sticker = "", random.choice([s for s in owned if s != day.get("last_sticker")] or owned)
-        else:  # no thank-you sticker bought on this account: a short phrase instead
-            text, sticker = random.choice([t for t in THANKS_PHRASES if t != day.get("last_sticker")]), ""
+        picked = DataManager.get_setting("comment_sticker_pick")  # chosen in Buffy; None = our thank-you list
+        owned = [s for s in (picked if isinstance(picked, list) else THANKS_STICKERS) if s in bought]
+        phrases = DataManager.get_setting("comment_phrase_pick")  # chosen in Buffy; None = only without stickers
+        if not isinstance(phrases, list):
+            phrases = [] if owned else list(THANKS_PHRASES)
+        # Buffy mixes everything chosen; with nothing chosen at all, the default phrases
+        choices = [("", s) for s in owned] + [(t, "") for t in phrases] or [(t, "") for t in THANKS_PHRASES]
+        text, sticker = random.choice([p for p in choices if (p[1] or p[0]) != day.get("last_sticker")] or choices)
         try:
             res = self.session.post("https://mangabuff.ru/comments", data={
                 "text": text, "commentable_id": item["comment_id"], "commentable_type": "mangaChapter",

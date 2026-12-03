@@ -2004,14 +2004,15 @@ class AwakenRerollMixin:
                         'battle_crit_chance': last['crit'], 'battle_seal_id': last.get('seal')})
 
 
-# Seal meta from 3555 arena and cup fights (Oct 2026): share of opponent cards with the seal, and how much
-# it moved their win rate beyond what deck strength predicts. "" = within noise. Deck strength matters far more.
+# Seal meta from 34 236 arena and cup fights (to 2026-12-04, recompute with seal_meta.py before a release): share of
+# opponent cards with the seal, and how much it moved their win rate beyond what deck strength predicts, in points.
+# "" = within noise (under 2 standard errors). Deck strength matters far more.
 SEAL_META = {
-    'regeneration': (25.5, 2.3, 'сильнее'), 'vampirism': (21.6, 0.9, ''), 'rage': (8.5, -1.1, ''),
-    'hunter': (7.3, -2.8, ''), 'execution': (6.4, -3.7, 'слабее'), 'berserk': (4.5, -6.6, 'слабее'),
-    'thorns': (4.2, 3.6, ''), 'dodge': (4.2, 1.5, ''), 'double_strike': (4.1, -1.7, ''), 'revenge': (3.9, -3.3, ''),
-    'barrier': (3.8, -1.0, ''), 'immortality': (2.7, -0.8, ''), 'phoenix': (1.3, -3.6, ''),
-    'taunt': (1.1, -9.6, 'слабее'), 'chain_attack': (1.0, -5.2, ''),
+    'regeneration': (25.3, 2.4, 'сильнее'), 'vampirism': (15.9, 2.2, 'сильнее'), 'rage': (9.2, -2.4, 'слабее'),
+    'hunter': (7.4, -3.0, 'слабее'), 'execution': (7.3, -3.5, 'слабее'), 'thorns': (5.4, 2.0, 'сильнее'),
+    'double_strike': (5.1, 1.1, ''), 'dodge': (4.7, 1.1, ''), 'revenge': (4.3, -4.3, 'слабее'),
+    'barrier': (4.2, -3.0, 'слабее'), 'berserk': (3.6, -7.2, 'слабее'), 'chain_attack': (2.5, -1.4, ''),
+    'immortality': (2.2, -1.5, ''), 'phoenix': (1.5, -2.8, 'слабее'), 'taunt': (1.5, -7.7, 'слабее'),
 }
 SEAL_SETTING = 'seal_reroll'  # {active, seals: [ids], max_essence, spent, cards: [{card_user_id, name, status, ...}]}
 SEAL_REROLL_COST = 500
