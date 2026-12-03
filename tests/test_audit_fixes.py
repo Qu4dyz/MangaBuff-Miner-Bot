@@ -260,6 +260,37 @@ class VisitPingTests(unittest.TestCase):
         b.notifier.notify_alert.assert_not_called()             # one alert a day
 
 
+class AntiBotEpisodeTests(unittest.TestCase):
+    def fresh(self):
+        b = bot()
+        b._anti_bot_paused_until = b._anti_bot_down_since = b._last_hard_alert_at = 0.0
+        b._anti_bot_fail_streak, b._anti_bot_user_notified = 0, False
+        return b
+
+    def test_a_block_that_keeps_returning_between_passes_alerts_after_20_minutes(self):
+        b = self.fresh()
+        clock = [1_000_000.0]
+        with patch("engine.time.time", side_effect=lambda: clock[0]):
+            for _ in range(4):                      # blocked, one request passes, blocked again... (2026-12-03)
+                b._on_anti_bot_block("ddos_guard_challenge", "https://mangabuff.ru/mine")
+                b._clear_anti_bot_state(reason="ddos_guard_challenge")
+                clock[0] += 7 * 60
+            b.notifier.notify_ddos_stuck.assert_called_once()
+            b.notifier.notify_ddos_recovered.assert_not_called()   # still flapping: no false "recovered"
+            clock[0] += 15 * 60                     # quiet for a while: now it is really over
+            b._clear_anti_bot_state(reason="ddos_guard_challenge")
+            b.notifier.notify_ddos_recovered.assert_called_once()
+
+    def test_guest_notifications_page_logs_in_again_without_asking_the_owner(self):
+        b = bot()
+        b._keep_logged_in = Mock(return_value=True)
+        page = SimpleNamespace(status_code=200, text="<html><title>Манга</title>Авторизация Забыли пароль? Войти</html>")
+        from bs4 import BeautifulSoup
+        b._notifications_hidden(page, BeautifulSoup(page.text, "html.parser"))
+        b._keep_logged_in.assert_called_once_with(force=True)
+        b.notifier.notify_alert.assert_not_called()
+
+
 class StreakRestoreTests(unittest.TestCase):
     def run_restore(self, settings, profile):
         b = bot()

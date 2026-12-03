@@ -314,22 +314,30 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         # Real challenges: alert only when actually stuck (3+ fails or ≥8 min down).
         if is_rate_limit:
             return
-        stuck = self._anti_bot_fail_streak >= 3 or down_for >= 8 * 60
+        # A block that keeps coming back between a few passing requests is one episode: the streak and
+        # down_for reset on every pass, which hid a 6-hour block on 2026-12-03 from Telegram.
+        if now - getattr(self, "_anti_bot_last_block_at", 0) > 30 * 60:
+            self._anti_bot_episode_start = now
+        self._anti_bot_last_block_at = now
+        episode = now - self._anti_bot_episode_start
+        stuck = self._anti_bot_fail_streak >= 3 or down_for >= 8 * 60 or episode >= 20 * 60
         if stuck and now - self._last_hard_alert_at >= 3 * 3600:
             self._last_hard_alert_at = now
             self._anti_bot_user_notified = True
             try:
-                self.notifier.notify_ddos_stuck(reason, down_for / 60.0)
+                self.notifier.notify_ddos_stuck(reason, max(down_for, episode) / 60.0)
             except Exception:
                 pass
 
     def _clear_anti_bot_state(self, *, silent_log=False, reason="ok"):
         told_user = self._anti_bot_user_notified
+        if told_user and time.time() - getattr(self, "_anti_bot_last_block_at", 0) < 10 * 60:
+            told_user = False  # still flapping: say "recovered" only after 10 quiet minutes
         had_block = bool(self._anti_bot_down_since or self._anti_bot_fail_streak)
         self._anti_bot_paused_until = 0.0
         self._anti_bot_down_since = 0.0
         self._anti_bot_fail_streak = 0
-        self._anti_bot_user_notified = False
+        self._anti_bot_user_notified = self._anti_bot_user_notified and not told_user
         # Keep hard-alert cooldown so a flapping challenge doesn't re-ping every recovery.
         if not silent_log and had_block and reason not in ("http_429", "ok", "probe_ok"):
             self.log(f"✅ Anti-bot обойдён ({reason})")
@@ -1393,6 +1401,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         if count == 0 and badge is not None:
             return  # really nothing there
         title = soup.title.get_text(strip=True)[:60] if soup.title else "без заголовка"
+        if "Забыли пароль?" in res.text and "Авторизация" in res.text:
+            # A guest page with the login form (seen ~20 times a day since 2026-11-24): the session
+            # dropped, not a browser check, so log in again instead of asking the owner for anything
+            self.log("♻️ Уведомления: сайт отдал страницу гостя — проверяю вход")
+            self._keep_logged_in(force=True)
+            return
         try:
             with open(os.path.join(BASE_DIR, "notifications_hidden.html"), "w", encoding="utf-8") as f:
                 f.write(res.text)
