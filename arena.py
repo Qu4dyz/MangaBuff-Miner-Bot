@@ -1816,8 +1816,12 @@ class AwakenRerollMixin:
     again, so a crash between request and answer never spends energy twice."""
 
     def _reroll_card(self, route, item, awake, max_pages=10):
-        # The site ignores one- and two-letter searches (a card named «Д» finds nothing): look it up by its title then
-        query = item['name'] if len(item['name'].strip()) >= 3 or not item.get('manga') else item['manga']
+        # The site's search misses some cards (a card named «Д» finds nothing at all): then go through the
+        # collection without a search before calling the card missing
+        found = self._reroll_find(route, item, awake, item['name'], max_pages)
+        return found if found is not None else self._reroll_find(route, item, awake, '', max_pages)
+
+    def _reroll_find(self, route, item, awake, query, max_pages):
         for page in range(1, max_pages + 1):
             data = self.management_post(route, {'search': query, 'is_battle': awake, 'per_page': 70, 'page': page})
             rows = data.get('data')
@@ -1897,12 +1901,6 @@ class AwakenRerollMixin:
         cid = int(item['card_user_id'])
         card = self._reroll_card(route, item, 1)
         if card is None and self._reroll_card(route, item, -1) is None:
-            cached = next((c for c in self.management_state().get('inventory') or [] if int(c['id']) == cid), {})
-            if int(cached.get('is_lock') or 0):  # the site hides locked cards from the unawakening list
-                reason = 'карта под замком — сними замок на сайте и запусти перебор снова'
-                self._reroll_update(cid, status='refused', reason=reason)
-                self.log(f"⚠️ Перебор пробуждения: «{item['name']}» под замком, сайт не даёт её перебирать — пропускаю.")
-                return 0, False
             self._reroll_update(cid, status='missing')
             self.log(f"⚠️ Перебор пробуждения: карта «{item['name']}» #{cid} не найдена в коллекции — пропускаю.")
             return 0, False
