@@ -320,6 +320,24 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(site._reroll_card('/cards-filter/1', {'name': 'Девушка', 'card_user_id': CID}, 1)['id'], CID)
         self.assertIsNone(site._reroll_card('/cards-filter/1', {'name': 'Девушка', 'card_user_id': 999}, 1))
 
+    def test_one_letter_name_is_looked_up_by_its_title(self):
+        site = FakeSite({}, energy=0)
+        asked = []
+        site.management_post = lambda url, data, mutation=False, before_send=None: (
+            asked.append(data['search']) or {'data': [{'id': CID, 'in_trade': 0}], 'next_page_url': None})
+        site._reroll_card('/cards-filter/1', {'name': 'Д', 'manga': 'NIKKE', 'card_user_id': CID}, 1)
+        site._reroll_card('/cards-filter/1', {'name': 'Девушка', 'manga': 'NIKKE', 'card_user_id': CID}, 1)
+        self.assertEqual(asked, ['NIKKE', 'Девушка'])
+
+    def test_locked_card_says_to_unlock_it(self):
+        site = FakeSite({}, energy=5)
+        site.state['inventory'] = [{'id': CID, 'is_lock': 1}]
+        site.run(GOAL)
+        item = site.settings['cards'][0]
+        self.assertEqual(item['status'], 'refused')
+        self.assertIn('замком', item['reason'])
+        self.assertEqual(site.energy, 5)
+
     def test_cached_collection_gets_the_latest_roll(self):
         site = FakeSite({CID: card(True, (90, 800, 10), [(100, 900, 5)])}, energy=1)
         site.state['inventory'] = [{'id': CID, 'battle_attack': 90, 'battle_health': 800, 'battle_crit_chance': 10}]
