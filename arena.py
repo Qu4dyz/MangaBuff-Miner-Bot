@@ -1959,7 +1959,9 @@ class AwakenRerollMixin:
             done = int(item.get('attempts') or 0) + 1
             item = self._reroll_update(cid, attempts=done, status='running',
                                        history=(item.get('history') or [])[-29:] + [card_stats(card)]) or item
-            self.log(f"🎲 Перебор пробуждения «{item['name']}» #{done}: {stats_text(card)}")
+            # Energy left after the roll, as the site reports it: shows whether every roll really costs one
+            self.log(f"🎲 Перебор пробуждения «{item['name']}» #{done}: {stats_text(card)}"
+                     + (f" · энергии осталось {energy}" if energy is not None else ""))
         return rolls, rolls >= budget
 
     def run_awaken_reroll(self, max_rolls=20, max_seconds=None):

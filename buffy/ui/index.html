@@ -97,7 +97,15 @@ input, button, select { font: inherit; color: inherit; }
 .acc-banner .avatar { width: 56px; height: 56px; border: 2px solid rgba(255,255,255,0.85); }
 .acc-banner b { font-size: 17px; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+/* Jump to the top / bottom of a long page; each button shows only when there is somewhere to go */
+.scroll-nav { position: absolute; right: 18px; bottom: 18px; z-index: 30; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.scroll-nav button { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; pointer-events: auto;
+  border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--text); box-shadow: var(--shadow);
+  opacity: 0; transform: translateY(6px) scale(.9); visibility: hidden; transition: opacity .18s, transform .18s, visibility .18s, background .15s; }
+.scroll-nav button.show { opacity: .92; transform: none; visibility: visible; }
+.scroll-nav button:hover { opacity: 1; background: var(--surface-2); border-color: rgba(var(--pink-rgb), .5); }
+.scroll-nav svg { width: 18px; height: 18px; }
 .topbar {
   display: flex; align-items: center; gap: 16px;
   padding: 18px 28px; border-bottom: 1px solid var(--border);
@@ -206,6 +214,16 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
 .reroll-rolls { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .reroll-rolls span { font: 12px var(--mono); padding: 4px 8px; border-radius: 8px; background: var(--surface-3); color: var(--muted); }
 .reroll-rolls span.hit { color: var(--success); }
+.roll-table { margin-top: 8px; max-width: 420px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.rt-row { display: grid; grid-template-columns: 40px 52px 60px 48px 1fr; gap: 8px; padding: 3px 8px; border-radius: 6px; color: var(--muted); }
+.rt-row:nth-child(even):not(.rt-head) { background: rgba(255, 255, 255, 0.025); }
+.rt-row > span:nth-child(-n+4) { text-align: right; }
+.rt-row > span:first-child { color: var(--faint); }
+.rt-row .ok { color: var(--text); font-weight: 600; }
+.rt-row .seal { color: var(--faint); }
+.rt-head { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.rt-row.hit { background: rgba(61, 220, 151, 0.1) !important; color: var(--success); }
+.rt-row.hit .ok, .rt-row.hit .seal, .rt-row.hit > span:first-child { color: var(--success); }
 
 .switch { position: relative; width: 44px; height: 26px; flex: none; cursor: pointer; }
 .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
@@ -437,6 +455,32 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); }
+/* ---------- winter theme (optional, Settings) ---------- */
+html.winter {
+  --bg: #0b1712; --surface: #11211a; --surface-2: #172b22; --surface-3: #1f372c;
+  --border: rgba(233, 214, 160, 0.09); --border-strong: rgba(233, 214, 160, 0.18);
+  --text: #eff1e6; --muted: #a8b7a3; --faint: #879784;
+  --pink: #e9c27a; --pink-rgb: 233, 194, 122;
+  --violet: #2f8a63; --violet-rgb: 47, 138, 99;
+  --glow: #d4574e; --glow-rgb: 212, 87, 78;
+  --side-1: #10241b; --side-2: #0a1611; --link: #f0d79c;
+  --accent: linear-gradient(135deg, #f0d08a 0%, #d4574e 55%, #2f8a63 100%);
+}
+html.winter .live, html.winter .countdown, html.winter .soon-badge { color: #f6e3ae; }
+html.winter .steps a, html.winter a.link { color: var(--link); border-bottom-color: rgba(240, 215, 156, 0.5); }
+#winter-fx { position: fixed; inset: 0; pointer-events: none; z-index: 70; overflow: hidden; }
+#winter-fx .flake { position: absolute; top: -12px; left: var(--x); width: var(--s); height: var(--s); border-radius: 50%;
+  background: rgba(255, 255, 255, var(--o)); filter: blur(var(--b));
+  animation: winter-fall var(--d) linear var(--delay) infinite; will-change: transform; }
+@keyframes winter-fall {
+  to { transform: translate(var(--drift), calc(100vh + 24px)); }
+}
+#winter-fx .garland { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: flex; justify-content: space-around;
+  background: radial-gradient(120% 22px at 50% -8px, transparent 70%, rgba(233, 214, 160, .35) 72%, transparent 76%) 0 0 / 64px 22px repeat-x; }
+#winter-fx .bulb { width: 7px; height: 10px; margin-top: 9px; border-radius: 50% 50% 45% 45%; background: var(--c);
+  box-shadow: 0 0 8px 2px var(--c); animation: winter-twinkle 2.4s ease-in-out var(--delay) infinite; }
+@keyframes winter-twinkle { 50% { opacity: .35; box-shadow: 0 0 2px 0 var(--c); } }
+/* No prefers-reduced-motion here on purpose: the user turns this theme on by hand and wants the snow to fall */
 </style>
 </head>
 <body>
@@ -506,6 +550,10 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
       </button>
     </header>
 
+    <div class="scroll-nav">
+      <button type="button" id="to-top" aria-label="Наверх" title="Наверх"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button type="button" id="to-bottom" aria-label="Вниз" title="Вниз"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+    </div>
     <div class="content">
       <!-- ================= DASHBOARD ================= -->
       <section class="page active" id="page-dash">
@@ -787,6 +835,10 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
               <label class="switch"><input type="checkbox" data-setting="profile_theme"><span></span></label>
             </div>
             <div class="setting">
+              <div class="txt"><b>Зимняя тема</b><span>Хвоя и золото, снег и гирлянда. Пока включена, тема профиля не применяется</span></div>
+              <label class="switch"><input type="checkbox" data-setting="winter_theme"><span></span></label>
+            </div>
+            <div class="setting">
               <div class="txt"><b>Обновляться автоматически</b><span>Новая версия ставится сама, бот перезапускается за пару секунд</span></div>
               <label class="switch"><input type="checkbox" data-setting="app_auto_update"><span></span></label>
             </div>
@@ -1049,7 +1101,7 @@ function mockApi() {
     cover: "https://mangabuff.ru/img/covers/54.jpg", cover_video: "https://mangabuff.ru/img/covers/54.mp4" };
   let status = "stopped", seq = 0, logs = [], onboarded = false, manual = {}, settings = {
     battles_enabled: true, arena_cup_enabled: true, tower_enabled: true, reading_enabled: true,
-    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true,
+    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
     tg_enabled: false, tg_token: "", tg_chat_id: "", tg_night_mode: true, tg_silent_all: false,
     proxy: "", app_start_bot_on_launch: true, app_close_action: "ask", app_auto_update: true, autostart_windows: false,
   };
@@ -1208,9 +1260,30 @@ const THEME_VARS = ["--pink", "--glow", "--violet", "--link", "--pink-rgb", "--g
 function applyTheme(theme) {
   const root = document.documentElement.style;
   THEME_VARS.forEach((k) => root.removeProperty(k));
-  if (!theme || settings.profile_theme === false) return;
+  if (!theme || settings.profile_theme === false || settings.winter_theme) return;
   if (theme["--violet"]) root.setProperty("--link", theme["--violet"]);
   THEME_VARS.forEach((k) => { if (theme[k]) root.setProperty(k, theme[k]); });
+}
+/* Winter theme: palette via html.winter, plus falling snow and a garland across the top */
+function applyWinter() {
+  const on = !!settings.winter_theme;
+  document.documentElement.classList.toggle("winter", on);
+  let fx = document.getElementById("winter-fx");
+  if (!on) { fx?.remove(); return; }
+  if (fx) return;
+  const r = (a, b) => a + Math.random() * (b - a);
+  const colors = ["#f6cf6b", "#e0574c", "#4fb87f", "#7cc4ff"];
+  fx = document.createElement("div");
+  fx.id = "winter-fx";
+  fx.setAttribute("aria-hidden", "true");
+  fx.innerHTML = `<div class="garland">${Array.from({ length: 36 }, (_, i) =>
+    `<i class="bulb" style="--c:${colors[i % 4]};--delay:${(-r(0, 2.4)).toFixed(2)}s"></i>`).join("")}</div>`
+    + Array.from({ length: 46 }, () => {
+      const s = r(2, 5.5);
+      return `<i class="flake" style="--x:${r(0, 100).toFixed(1)}%;--s:${s.toFixed(1)}px;--o:${r(.35, .85).toFixed(2)};`
+        + `--b:${s > 4.5 ? 1 : 0}px;--d:${r(9, 20).toFixed(1)}s;--delay:${(-r(0, 20)).toFixed(1)}s;--drift:${r(-60, 60).toFixed(0)}px"></i>`;
+    }).join("");
+  document.body.appendChild(fx);
 }
 function setCover(box, video, p) {
   box.style.backgroundImage = p && p.cover ? `url("${p.cover}")` : "";
@@ -1259,9 +1332,16 @@ function statsHtml(c) {
     + (seal ? `<span class="rs seal" title="${esc((SEALS[c.seal] || {}).short || "")}">${esc(seal)}</span>` : "");
 }
 const meets = (r, g) => r.attack >= (+g.min_attack || 0) && r.health >= (+g.min_health || 0) && r.crit >= (+g.min_crit || 0);
-function rollChip(r, goal) {
-  const title = `ATK ${r.attack}, HP ${r.health}, CR ${r.crit}%${r.seal ? ", " + sealName(r.seal) : ""}`;
-  return `<span class="${meets(r, goal) ? "hit" : ""}" title="${esc(title)}">ATK ${r.attack} · HP ${r.health} · CR ${r.crit}%${r.seal ? " · " + esc(sealShort(r.seal)) : ""}</span>`;
+/* Last rolls as a small table, newest on top: columns line up, and each stat that meets its minimum is green */
+function rollTable(c, goal) {
+  const rows = (c.history || []).slice(-8).reverse();
+  if (!rows.length) return "";
+  const n = c.attempts || rows.length;
+  const cell = (v, min, text) => `<span class="${+min > 0 && v >= +min ? "ok" : ""}">${text}</span>`;  // no minimum set: nothing to highlight
+  return `<div class="roll-table"><div class="rt-row rt-head"><span>#</span><span>ATK</span><span>HP</span><span>CR</span><span>Печать</span></div>`
+    + rows.map((r, i) => `<div class="rt-row${meets(r, goal) ? " hit" : ""}"><span>${n - i}</span>`
+      + cell(r.attack, goal.min_attack, r.attack) + cell(r.health, goal.min_health, r.health) + cell(r.crit, goal.min_crit, r.crit + "%")
+      + `<span class="seal">${r.seal ? esc(sealShort(r.seal)) : "—"}</span></div>`).join("") + `</div>`;
 }
 const REROLL_STATUS = {
   waiting: ["wait", "ждёт очереди"], running: ["run", "перебирается"], reached: ["done", "готово"], missing: ["miss", "не найдена"],
@@ -1311,7 +1391,7 @@ function renderReroll(goal) {
       + `<small>${c.manga ? esc(c.manga) + " · " : ""}ранг ${esc(c.rank || "?")} · №${esc(c.copy ?? "?")} · попыток: ${c.attempts || 0}</small>`
       + (c.reason ? `<small style="display:block;color:var(--error)">${esc(c.reason)}</small>` : "")
       + (now ? `<div class="reroll-stats">${statsHtml(now)}${keepButton(c, "stats")}</div>` : "")
-      + ((c.history || []).length ? `<div class="reroll-rolls"><em>Последние броски:</em>${c.history.slice(-8).map((r) => rollChip(r, goal)).join("")}</div>` : "")
+      + rollTable(c, goal)
       + `</div></div>`;
   }).join("");
 }
@@ -1693,7 +1773,7 @@ function bindSwitches(root = document) {
       settings[key] = inp.checked;
       renderManual(lastManual);
       if (key === "tg_enabled") { renderTg(); renderModules(); }
-      if (key === "profile_theme") applyTheme(boot.profile && boot.profile.theme);
+      if (key === "profile_theme" || key === "winter_theme") { applyWinter(); applyTheme(boot.profile && boot.profile.theme); }
       $$(`input[data-setting="${key}"]`).forEach((o) => { if (o !== inp) o.checked = inp.checked; });
     });
   });
@@ -1816,6 +1896,21 @@ async function loadStickers(box, refresh = false) {
     loadStickers(box);
   });
 }
+
+/* Scroll buttons for the page area */
+(() => {
+  const box = $(".content"), up = $("#to-top"), down = $("#to-bottom");
+  const update = () => {
+    up.classList.toggle("show", box.scrollTop > 240);
+    down.classList.toggle("show", box.scrollHeight - box.clientHeight - box.scrollTop > 240);
+  };
+  up.addEventListener("click", () => box.scrollTo({ top: 0, behavior: "smooth" }));
+  down.addEventListener("click", () => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  box.addEventListener("scroll", update, { passive: true });
+  const ro = new ResizeObserver(update);  // page switches, cards opening and new log lines change the height
+  ro.observe(box);
+  $$(".content > .page").forEach((p) => ro.observe(p));
+})();
 
 let lastManual = {}, curModule = "";
 function restUntilOf(st) {
@@ -2086,6 +2181,7 @@ $("#w-finish").addEventListener("click", async () => {
 async function refreshBoot() {
   boot = await api.get_bootstrap();
   settings = boot.settings || {};
+  applyWinter();
   $("#side-ver").textContent = `Buffy ${boot.version}`;
   $("#about-ver").textContent = boot.version;
   renderProfile(boot.profile);
