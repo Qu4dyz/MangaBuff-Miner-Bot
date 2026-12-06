@@ -469,17 +469,19 @@ html.winter {
 html.winter .live, html.winter .countdown, html.winter .soon-badge { color: #f6e3ae; }
 html.winter .steps a, html.winter a.link { color: var(--link); border-bottom-color: rgba(240, 215, 156, 0.5); }
 #winter-fx { position: fixed; inset: 0; pointer-events: none; z-index: 70; overflow: hidden; }
-#winter-fx .flake { position: absolute; top: -12px; left: var(--x); width: var(--s); height: var(--s); border-radius: 50%;
-  background: rgba(255, 255, 255, var(--o)); filter: blur(var(--b));
-  animation: winter-fall var(--d) linear var(--delay) infinite; will-change: transform; }
-@keyframes winter-fall {
-  to { transform: translate(var(--drift), calc(100vh + 24px)); }
-}
-#winter-fx .garland { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: flex; justify-content: space-around;
+/* Snow = two tall pre-painted layers the GPU only slides down by one tile, so the loop is seamless and nothing repaints */
+#winter-fx .snow { position: absolute; left: 0; right: 0; top: calc(-1 * var(--tile)); height: calc(100% + var(--tile));
+  background-size: var(--tile) var(--tile); animation: winter-fall var(--d) linear infinite; }
+@keyframes winter-fall { to { transform: translateY(var(--tile)); } }
+/* Garland: the glow is static; two groups of bulbs fade in turn (opacity only) */
+#winter-fx .garland { position: absolute; top: 0; left: 0; right: 0; height: 22px;
   background: radial-gradient(120% 22px at 50% -8px, transparent 70%, rgba(233, 214, 160, .35) 72%, transparent 76%) 0 0 / 64px 22px repeat-x; }
-#winter-fx .bulb { width: 7px; height: 10px; margin-top: 9px; border-radius: 50% 50% 45% 45%; background: var(--c);
-  box-shadow: 0 0 8px 2px var(--c); animation: winter-twinkle 2.4s ease-in-out var(--delay) infinite; }
-@keyframes winter-twinkle { 50% { opacity: .35; box-shadow: 0 0 2px 0 var(--c); } }
+#winter-fx .bulbs { position: absolute; inset: 0; display: flex; justify-content: space-around; }
+#winter-fx .bulbs.b { animation: winter-twinkle 2.6s ease-in-out infinite; }
+#winter-fx .bulbs.a { animation: winter-twinkle 2.6s ease-in-out -1.3s infinite; }
+#winter-fx .bulb { width: 7px; height: 10px; margin-top: 9px; border-radius: 50% 50% 45% 45%; background: var(--c); box-shadow: 0 0 8px 2px var(--c); }
+#winter-fx .bulb.gap { visibility: hidden; }
+@keyframes winter-twinkle { 50% { opacity: .3; } }
 /* No prefers-reduced-motion here on purpose: the user turns this theme on by hand and wants the snow to fall */
 </style>
 </head>
@@ -1276,13 +1278,17 @@ function applyWinter() {
   fx = document.createElement("div");
   fx.id = "winter-fx";
   fx.setAttribute("aria-hidden", "true");
-  fx.innerHTML = `<div class="garland">${Array.from({ length: 36 }, (_, i) =>
-    `<i class="bulb" style="--c:${colors[i % 4]};--delay:${(-r(0, 2.4)).toFixed(2)}s"></i>`).join("")}</div>`
-    + Array.from({ length: 46 }, () => {
-      const s = r(2, 5.5);
-      return `<i class="flake" style="--x:${r(0, 100).toFixed(1)}%;--s:${s.toFixed(1)}px;--o:${r(.35, .85).toFixed(2)};`
-        + `--b:${s > 4.5 ? 1 : 0}px;--d:${r(9, 20).toFixed(1)}s;--delay:${(-r(0, 20)).toFixed(1)}s;--drift:${r(-60, 60).toFixed(0)}px"></i>`;
-    }).join("");
+  // One tile of random flakes as radial gradients; the layer repeats it, so moving by a tile loops without a seam
+  const tile = (n, size, alpha) => Array.from({ length: n }, () => {
+    const d = r(size[0], size[1]).toFixed(1);
+    return `radial-gradient(circle ${d}px at ${r(0, 100).toFixed(1)}% ${r(0, 100).toFixed(1)}%, rgba(255,255,255,${r(alpha[0], alpha[1]).toFixed(2)}) 98%, transparent)`;
+  }).join(",");
+  // Two bulb rows on the same spots: each shows every other bulb, and they fade in turn
+  const bulbs = (odd) => Array.from({ length: 36 }, (_, i) =>
+    `<i class="bulb${i % 2 === odd ? "" : " gap"}" style="--c:${colors[i % 4]}"></i>`).join("");
+  fx.innerHTML = `<div class="snow" style="--tile:420px;--d:38s;background-image:${tile(22, [1.2, 2.2], [.3, .6])}"></div>`
+    + `<div class="snow" style="--tile:560px;--d:22s;background-image:${tile(14, [2.2, 3.4], [.5, .85])}"></div>`
+    + `<div class="garland"><div class="bulbs a">${bulbs(0)}</div><div class="bulbs b">${bulbs(1)}</div></div>`;
   document.body.appendChild(fx);
 }
 function setCover(box, video, p) {

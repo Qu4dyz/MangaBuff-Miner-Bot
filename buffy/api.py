@@ -862,7 +862,10 @@ class BuffyApi:
                 chat = (upd.get("message") or {}).get("chat") or {}
                 if chat.get("id"):
                     return {"ok": True, "chat_id": str(chat["id"])}
-            return {"ok": False, "error": "Напиши своему боту любое сообщение и нажми ещё раз"}
+            # Empty also when the bot already runs elsewhere (a server polls it and takes the messages first)
+            return {"ok": False, "error": "Сообщения не видно. Напиши своему боту любое сообщение и нажми ещё раз. "
+                                         "Если этот бот уже работает на сервере, он забирает сообщения раньше — "
+                                         "тогда впиши Chat ID вручную (его покажет @userinfobot)"}
         except Exception as e:
             return {"ok": False, "error": "Нет связи с Telegram. Проверь интернет и попробуй ещё раз."}
 
@@ -964,6 +967,8 @@ def _tg_error(description):
         return "Чат не найден. Напиши своему боту любое сообщение и нажми «Найти Chat ID»."
     if "blocked" in text:
         return "Бот заблокирован в Telegram. Разблокируй его и попробуй снова."
+    if "conflict" in text:  # another program is reading this bot's updates right now
+        return "Этот бот уже работает в другой программе (на сервере). Впиши Chat ID вручную — его покажет @userinfobot."
     if "too many requests" in text:
         return "Telegram просит подождать минуту. Попробуй чуть позже."
     return f"Telegram ответил ошибкой: {description}"
