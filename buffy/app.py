@@ -2,6 +2,7 @@
 """Buffy desktop shell: web UI window, tray icon, single-instance guard."""
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
 import threading
@@ -84,6 +85,18 @@ class Tray:
             pystray.MenuItem("Выход", lambda *_: quit_app()),
         )
         self.icon = pystray.Icon(APP_NAME, image, f"{APP_NAME} {__version__}", menu)
+        # pywebview makes the process system-DPI aware; on a second monitor with another scale the
+        # cursor and the menu then use different units and the tray menu opens far from the icon.
+        # pystray creates its window in the thread it starts, so make that thread per-monitor aware.
+        run = getattr(self.icon, "_run", None)
+        if run and sys.platform == "win32":
+            def run_per_monitor():
+                try:
+                    ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+                except (AttributeError, OSError):  # Windows before 10 1607
+                    pass
+                run()
+            self.icon._run = run_per_monitor
 
     def _toggle(self):
         if self._api.is_running():
