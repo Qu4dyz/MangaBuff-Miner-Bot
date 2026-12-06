@@ -482,6 +482,7 @@ html.winter .steps a, html.winter a.link { color: var(--link); border-bottom-col
 #winter-fx .bulb { width: 7px; height: 10px; margin-top: 9px; border-radius: 50% 50% 45% 45%; background: var(--c); box-shadow: 0 0 8px 2px var(--c); }
 #winter-fx .bulb.gap { visibility: hidden; }
 @keyframes winter-twinkle { 50% { opacity: .3; } }
+html.winter-idle #winter-fx * { animation-play-state: paused; }
 /* No prefers-reduced-motion here on purpose: the user turns this theme on by hand and wants the snow to fall */
 </style>
 </head>
@@ -1286,11 +1287,14 @@ function applyWinter() {
   // Two bulb rows on the same spots: each shows every other bulb, and they fade in turn
   const bulbs = (odd) => Array.from({ length: 36 }, (_, i) =>
     `<i class="bulb${i % 2 === odd ? "" : " gap"}" style="--c:${colors[i % 4]}"></i>`).join("");
-  fx.innerHTML = `<div class="snow" style="--tile:420px;--d:38s;background-image:${tile(22, [1.2, 2.2], [.3, .6])}"></div>`
-    + `<div class="snow" style="--tile:560px;--d:22s;background-image:${tile(14, [2.2, 3.4], [.5, .85])}"></div>`
+  // One layer only: each extra full-window layer costs tens of MB of GPU memory
+  fx.innerHTML = `<div class="snow" style="--tile:360px;--d:30s;background-image:${tile(14, [1.2, 2.2], [.3, .6])},${tile(8, [2.2, 3.4], [.5, .85])}"></div>`
     + `<div class="garland"><div class="bulbs a">${bulbs(0)}</div><div class="bulbs b">${bulbs(1)}</div></div>`;
   document.body.appendChild(fx);
 }
+// The effects stop while Buffy is in the background: no CPU or GPU spent on snow nobody is looking at
+addEventListener("blur", () => document.documentElement.classList.add("winter-idle"));
+addEventListener("focus", () => document.documentElement.classList.remove("winter-idle"));
 function setCover(box, video, p) {
   box.style.backgroundImage = p && p.cover ? `url("${p.cover}")` : "";
   video.hidden = !(p && p.cover_video);
