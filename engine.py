@@ -2185,7 +2185,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         if not quest or quest[0] >= quest[1]:
             # Say once a day why nothing was posted: otherwise an enabled module looks simply broken
             why = ("нет подходящей прочитанной главы — подожду новых" if not item
-                   else "не нашёл задание «Комментарии» на странице баланса" if not quest
+                   else "на странице баланса нет задания «Комментарии N/13» — без него комментарии "
+                        "не дают алмазов, поэтому не пишу" if not quest
                    else f"задание на сегодня уже выполнено ({quest[0]}/{quest[1]})")
             if day.get("said") != why:
                 day["said"] = why
