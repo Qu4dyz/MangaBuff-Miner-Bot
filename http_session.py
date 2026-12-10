@@ -94,6 +94,23 @@ def is_anti_bot_page(resp) -> str | None:
     return None
 
 
+def error_detail(resp, limit=200) -> str:
+    """What the site said about a refused request: a JSON message/validation errors, or the page text."""
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            errors = body.get("errors") or {}
+            if isinstance(errors, dict) and errors:
+                return "; ".join(str(v[0] if isinstance(v, list) and v else v) for v in errors.values())[:limit]
+            if body.get("message"):
+                return str(body["message"])[:limit]
+    except Exception:
+        pass
+    text = getattr(resp, "text", "") or ""
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()[:limit]
+
+
 def with_csrf_token(kwargs, token):
     """Same request arguments with a fresh CSRF token wherever the old one was sent."""
     out = dict(kwargs)
@@ -259,6 +276,7 @@ class GuardedSession:
         should_abort=None,
         on_heartbeat=None,
         on_csrf_expired=None,
+        on_http_error=None,
         proxy=None,
         impersonate="chrome131",
     ):
@@ -271,6 +289,7 @@ class GuardedSession:
         self.should_abort = should_abort  # callable() -> bool
         self.on_heartbeat = on_heartbeat  # callable() -> None
         self.on_csrf_expired = on_csrf_expired  # callable() -> fresh CSRF token or None
+        self.on_http_error = on_http_error  # callable(method, url, status, detail): a refused request, for the log
         self._csrf_retry = False
         self._recovering = False
         self.last_block_reason = None
@@ -570,7 +589,21 @@ class GuardedSession:
                     resp = self.request(method, url, **with_csrf_token(kwargs, token))
             finally:
                 self._csrf_retry = False
+        self._report_error(method, url, resp)
         return resp
+
+    def _report_error(self, method, url, resp):
+        """Every refused request reaches the log with the site's own words, so a user's report shows the cause.
+        A GET 404 is left out: the bot probes pages that are meant to be missing (seasonal events)."""
+        status = int(getattr(resp, "status_code", 0) or 0)
+        if not self.on_http_error or status < 400 or status == 429 or (status == 404 and method.upper() == "GET"):
+            return
+        if is_anti_bot_page(resp):
+            return  # reported by the block handler
+        try:
+            self.on_http_error(method.upper(), url, status, error_detail(resp))
+        except Exception:
+            pass
 
     def get(self, url, **kwargs):
         return self.request("GET", url, **kwargs)

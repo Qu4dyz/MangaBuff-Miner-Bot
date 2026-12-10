@@ -747,9 +747,9 @@ class BuffyApi:
                      "thanks": s in THANKS_STICKERS, "on": s in chosen} for s in order]
         phrase_pick = DataManager.get_setting("comment_phrase_pick")
         custom = [t for t in DataManager.get_setting("comment_phrases_custom") or [] if t not in THANKS_PHRASES]
-        any_sticker = any(x["on"] for x in stickers)
-        phrases = [{"text": t, "custom": t in custom,
-                    "on": t in phrase_pick if isinstance(phrase_pick, list) else not any_sticker}
+        refused = set(DataManager.get_setting("comment_phrases_refused") or [])
+        phrases = [{"text": t, "custom": t in custom, "refused": t in refused,
+                    "on": isinstance(phrase_pick, list) and t in phrase_pick and t not in refused}
                    for t in list(THANKS_PHRASES) + custom]
         return {"ok": True, "stickers": stickers, "phrases": phrases, "total": len(THANKS_STICKERS),
                 "custom": isinstance(picked, list) or isinstance(phrase_pick, list)}

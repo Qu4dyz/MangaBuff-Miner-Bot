@@ -8,8 +8,11 @@ from engine import MangaMinerBot
 BALANCE = '<div><span>Комментарии</span> <b>{}/13</b></div>'
 
 
+FILTER = "В главах и тайтлах запрещено оставлять бессмысленные комментарии ради наград."
+
+
 class CommentTests(unittest.TestCase):
-    def run_once(self, settings, done=3, post_status=200, items=None):
+    def run_once(self, settings, done=3, post_status=200, items=None, post_message=None):
         import time
         settings.setdefault("owned_stickers", {"at": time.time(), "ids": ["8336", "7463", "8337"]})
         b = object.__new__(MangaMinerBot)
@@ -18,7 +21,8 @@ class CommentTests(unittest.TestCase):
         chapter = '<div class="comments" data-type="mangaChapter" data-id="777">'
         b.session.get.side_effect = lambda url, **kw: SimpleNamespace(
             status_code=200, text=chapter if "/manga/" in url else BALANCE.format(done))
-        b.session.post.return_value = SimpleNamespace(status_code=post_status)
+        b.session.post.return_value = SimpleNamespace(status_code=post_status, text="",
+                                                      json=lambda: {"message": post_message} if post_message else {})
         b._bookmarked_slugs = lambda: set(settings.get("bookmarks", []))
         items = items or [{"comment_id": "2235", "slug": "petlya", "vol": 1, "ch": 14.0, "url": "https://mangabuff.ru/manga/petlya/1/14"}]
         with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
@@ -47,7 +51,7 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(self.run_once(settings).session.post.call_args.kwargs["data"]["sticker_id"], "9999")
         settings = {"comments_enabled": True, "comment_sticker_pick": [],
                     "owned_stickers": {"at": time.time(), "ids": ["8336"]}}
-        self.assertEqual(self.run_once(settings).session.post.call_args.kwargs["data"]["sticker_id"], "")
+        self.run_once(settings).session.post.assert_not_called()  # every sticker unticked and no phrase: nothing
 
     def test_phrases_picked_in_buffy_are_used(self):
         import time
@@ -56,13 +60,12 @@ class CommentTests(unittest.TestCase):
         data = self.run_once(settings).session.post.call_args.kwargs["data"]
         self.assertEqual((data["text"], data["sticker_id"]), ("Огонь, спасибо!", ""))
 
-    def test_without_thank_you_stickers_a_short_phrase_is_sent(self):
+    def test_without_stickers_the_stock_thanks_phrases_are_not_sent(self):
         import time
-        from engine import THANKS_PHRASES
         settings = {"comments_enabled": True, "owned_stickers": {"at": time.time(), "ids": []}}
-        data = self.run_once(settings).session.post.call_args.kwargs["data"]
-        self.assertIn(data["text"], THANKS_PHRASES)
-        self.assertEqual(data["sticker_id"], "")
+        b = self.run_once(settings)
+        b.session.post.assert_not_called()  # the site refuses "thanks" texts under chapters since 2026-12
+        self.assertIn("стикер", b.log.call_args.args[0])
 
     def test_owned_stickers_come_from_bought_packs_only(self):
         picker = ('<button class="tabs__item sticker__pack-item" data-page="248"><span class="sticker__pack-badge sticker__pack-badge--owned">Куплен</span></button>'
@@ -143,12 +146,21 @@ class CommentTests(unittest.TestCase):
         import time
         settings = {"comments_enabled": True, "owned_stickers": {"at": time.time(), "ids": []},
                     "comment_phrase_pick": ["Спасибо за главу!"]}
-        self.run_once(settings, post_status=422)
+        self.run_once(settings, post_status=422, post_message=FILTER)
         self.assertEqual(settings["comment_phrases_refused"], ["Спасибо за главу!"])
         self.assertFalse(settings["comment_day"]["stopped"])
         b = self.run_once(settings)  # nothing left to send: says so instead of posting the refused phrase
         b.session.post.assert_not_called()
         self.assertIn("купи паки", b.log.call_args.args[0])
+
+    def test_other_422_skips_the_chapter_not_the_phrase(self):
+        import time
+        settings = {"comments_enabled": True, "owned_stickers": {"at": time.time(), "ids": []},
+                    "comment_phrase_pick": ["Очень интересно"]}
+        b = self.run_once(settings, post_status=422, post_message="Комментарии к главе закрыты")
+        self.assertNotIn("comment_phrases_refused", settings)
+        self.assertFalse(settings["comment_day"]["stopped"])
+        self.assertTrue(settings["comment_pool"][0]["done"])
 
     def test_without_thank_you_stickers_bought_packs_are_rechecked_hourly(self):
         import time

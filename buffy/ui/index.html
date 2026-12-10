@@ -376,6 +376,8 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
 .phrase-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .phrase-pick { display: inline-flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 99px; opacity: .55; transition: opacity .2s, border-color .2s, background .2s; }
 .phrase-pick.on { opacity: 1; border-color: rgba(var(--pink-rgb), .8); background: rgba(var(--pink-rgb), .12); }
+.phrase-pick.refused { opacity: .4; }
+.phrase-pick.refused .phrase-toggle { text-decoration: line-through; pointer-events: none; }
 .phrase-pick button { background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; padding: 5px 12px; }
 .phrase-pick .phrase-del { padding: 5px 10px 5px 0; color: var(--faint); }
 .phrase-pick .phrase-del:hover { color: var(--error); }
@@ -1848,7 +1850,7 @@ async function loadStickers(box, refresh = false) {
   if (!r.ok) { box.innerHTML = `<p class="sticker-note">${esc(r.error)}</p>`; return; }
   const tile = (s) => `<button type="button" class="sticker-pick${s.on ? " on" : ""}" data-id="${esc(s.id)}" aria-label="Стикер №${esc(s.id)}${s.thanks ? " — спасибо" : ""}">`
     + (s.image ? `<img src="${esc(s.image)}" alt="" loading="lazy">` : `<span class="sticker-id">№${esc(s.id)}</span>`) + `</button>`;
-  const chip = (t) => `<span class="phrase-pick${t.on ? " on" : ""}" data-text="${esc(t.text)}" data-custom="${t.custom ? 1 : ""}">`
+  const chip = (t) => `<span class="phrase-pick${t.on ? " on" : ""}${t.refused ? " refused" : ""}" data-text="${esc(t.text)}" data-custom="${t.custom ? 1 : ""}"${t.refused ? ' title="Сайт не принимает эту фразу под главами"' : ""}>`
     + `<button type="button" class="phrase-toggle">${esc(t.text)}</button>`
     + (t.custom ? `<button type="button" class="phrase-del" title="Удалить фразу">×</button>` : "") + `</span>`;
   box.innerHTML = `<p class="sticker-note">Buffy берёт под каждую главу случайно что-то одно из отмеченного: стикер или фразу. Подряд одно и то же не повторяет.</p>`
@@ -1864,7 +1866,7 @@ async function loadStickers(box, refresh = false) {
   const count = () => {
     const st = box.querySelectorAll(".sticker-pick.on").length, ph = box.querySelectorAll(".phrase-pick.on").length;
     box.querySelector(".sticker-count").textContent = st + ph
-      ? `Отмечено: стикеров ${st}, фраз ${ph}` : "Ничего не отмечено — Buffy будет писать фразы по умолчанию";
+      ? `Отмечено: стикеров ${st}, фраз ${ph}` : "Ничего не отмечено — Buffy не будет писать комментарии";
   };
   const savePhrases = async () => {
     const all = [...box.querySelectorAll(".phrase-pick")];

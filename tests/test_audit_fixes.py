@@ -689,3 +689,29 @@ class DroppedSessionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HttpErrorLogTests(unittest.TestCase):
+    def test_refused_request_reaches_the_log_with_the_sites_words_once(self):
+        from types import SimpleNamespace
+        from http_session import GuardedSession
+        refused = SimpleNamespace(status_code=422, text='{"message":"x"}', headers={},
+                                  json=lambda: {"message": "В главах запрещено"})
+        raw = Mock()
+        raw.request.return_value = refused
+        seen = []
+        g = GuardedSession(raw, on_http_error=lambda *a: seen.append(a))
+        g.min_request_interval = g.max_request_jitter = 0
+        g.post("https://mangabuff.ru/comments", data={})
+        self.assertEqual(seen, [("POST", "https://mangabuff.ru/comments", 422, "В главах запрещено")])
+
+    def test_missing_page_probe_is_not_reported(self):
+        from types import SimpleNamespace
+        from http_session import GuardedSession
+        raw = Mock()
+        raw.request.return_value = SimpleNamespace(status_code=404, text="", headers={}, json=lambda: {})
+        seen = []
+        g = GuardedSession(raw, on_http_error=lambda *a: seen.append(a))
+        g.min_request_interval = g.max_request_jitter = 0
+        g.get("https://mangabuff.ru/newyear")
+        self.assertEqual(seen, [])

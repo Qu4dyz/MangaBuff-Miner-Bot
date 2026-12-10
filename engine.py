@@ -6,7 +6,7 @@ import re
 import json
 import uuid
 from html import unescape
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from profile_theme import skin_classes, skin_variables, stylesheet_urls, theme_from_variables
 from diagnostics import mask_secrets, reading_response_details
 from utils import (
@@ -170,6 +170,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             should_abort=self._module_cancelled,
             on_heartbeat=self._touch_heartbeat,
             on_csrf_expired=self._relogin_after_419,
+            on_http_error=self._log_http_error,
             proxy=self.proxy,
             impersonate="chrome131",
         )
@@ -309,6 +310,20 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             self._module_abort.clear()
             self._touch_heartbeat()
             self._current_module = None
+
+    def _log_http_error(self, method, url, status, detail):
+        """A request the site refused, with its own explanation, once a day per cause: users send us their
+        log, and «HTTP 422» alone does not say what to fix."""
+        path = re.sub(r"\d+", "{id}", urlsplit(url).path or "/")  # one line for all chapters, cards and lots
+        key = f"{method} {path} {status} {detail[:60]}"
+        today = str(self._msk_now().date())
+        seen = getattr(self, "_http_errors_seen", None)
+        if seen is None or seen[0] != today:
+            seen = self._http_errors_seen = (today, set())
+        if key in seen[1]:
+            return
+        seen[1].add(key)
+        self.log(f"🌐 Сайт отклонил запрос {method} {path}: HTTP {status}" + (f" — {detail}" if detail else ""))
 
     def _on_anti_bot_block(self, reason, url):
         now = time.time()
@@ -2201,16 +2216,17 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         # No usable sticker yet: look at the bought packs every hour, so a pack bought today works today
         bought = self._owned_stickers(max_age=24 * 3600 if cached_ids & set(wanted) else 3600)
         owned = [s for s in wanted if s in bought]
-        phrases = DataManager.get_setting("comment_phrase_pick")  # chosen in Buffy; None = only without stickers
-        if not isinstance(phrases, list):
-            phrases = [] if owned else list(THANKS_PHRASES)
-        # Buffy mixes everything chosen; with nothing chosen at all, the default phrases
-        choices = [("", s) for s in owned] + [(t, "") for t in phrases] or [(t, "") for t in THANKS_PHRASES]
+        # Only phrases the person chose in Buffy: since 2026-12 the site refuses "thanks" texts under chapters,
+        # so the stock phrases are mere suggestions and never sent on their own
+        phrases = DataManager.get_setting("comment_phrase_pick")
+        phrases = phrases if isinstance(phrases, list) else []
+        choices = [("", s) for s in owned] + [(t, "") for t in phrases]
         # Phrases the site's filter refused once are never sent again (since 2026-12 it rejects "thanks" texts)
         refused = set(DataManager.get_setting("comment_phrases_refused") or [])
         choices = [c for c in choices if c[1] or c[0] not in refused]
         if not choices:
-            why = "сайт отклонил все выбранные фразы, а стикеров «спасибо» нет — купи паки со стикерами"
+            why = ("нет стикеров «спасибо» и подходящих фраз — купи паки со стикерами или впиши свои фразы "
+                   "(сайт не пропускает «спасибо за главу» и похожие)")
             if day.get("said") != why:
                 day["said"] = why
                 self.log(f"💬 Комментарии: {why}.")
@@ -2247,10 +2263,16 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             what = f"Стикер-спасибо #{sticker}" if sticker else f"«{text}»"
             self.log(f"💬 {what} под «{item['slug']}» т.{item['vol']} гл.{item['ch']} "
                      f"(задание {quest[0] + 1}/{quest[1]})")
-        elif text and not sticker and why.startswith("HTTP 422"):
-            # The site's text filter: drop this phrase for good and try another phrase or a sticker next time
+        elif text and not sticker and why.startswith("HTTP 422") and "запрещ" in why.lower():
+            # The site's text filter ("запрещено оставлять бессмысленные комментарии"): drop this phrase for
+            # good and try another phrase or a sticker next time. Other 422s (a removed chapter) do not count.
             DataManager.set_setting("comment_phrases_refused", sorted(refused | {text}))
             self.log(f"⚠️ Сайт отклонил фразу «{text}» ({why}) — больше её не отправляю, пробую другие")
+        elif why.startswith("HTTP 422") and "запрещ" not in why.lower():
+            # Refused for this chapter only (deleted, closed for comments): skip it, the day goes on
+            item["done"] = True
+            DataManager.set_setting("comment_pool", pool)
+            self.log(f"⚠️ Под главой «{item['slug']}» гл.{item['ch']} комментарий не принят ({why}) — беру другую")
         else:
             day["stopped"] = why or "error"
             sent = f"стикер #{sticker}" if sticker else f"фраза «{text}»"
