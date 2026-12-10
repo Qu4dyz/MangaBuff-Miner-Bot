@@ -2069,10 +2069,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         # 6 reads in a row without a drop: the site gives none now, don't read for nothing
         return day["n"] < EVENT_CANDY_DROPS and day.get("misses", 0) < 6
 
-    def _owned_stickers(self, force=False):
+    def _owned_stickers(self, force=False, max_age=24 * 3600):
         """Sticker ids from the packs this account bought, refreshed once a day (images kept for Buffy)."""
         cached = DataManager.get_setting("owned_stickers") or {}
-        if not force and time.time() - float(cached.get("at", 0)) < 24 * 3600:
+        if not force and time.time() - float(cached.get("at", 0)) < max_age:
             return set(cached.get("ids", []))
         headers = {"X-CSRF-TOKEN": self.csrf_token, "X-Requested-With": "XMLHttpRequest"}
 
@@ -2167,6 +2167,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         day = DataManager.get_setting("comment_day") or {}
         if day.get("date") != today:
             day = {"date": today, "chapters": [], "stopped": False}
+        if day.get("stopped") is True:  # before 11.1.7 a phrase refused by the site's filter stopped the whole day
+            day["stopped"] = False
         if day.get("stopped") or time.time() - float(day.get("last_at", 0)) < float(day.get("gap", 4 * 60)):
             return
         if day.get("quest", 0) >= 13 and time.time() - float(day.get("last_at", 0)) < 3 * 3600:
@@ -2193,14 +2195,27 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 DataManager.set_setting("comment_day", day)
                 self.log(f"💬 Комментарии: {why}.")
             return
-        bought = self._owned_stickers()
         picked = DataManager.get_setting("comment_sticker_pick")  # chosen in Buffy; None = our thank-you list
-        owned = [s for s in (picked if isinstance(picked, list) else THANKS_STICKERS) if s in bought]
+        wanted = picked if isinstance(picked, list) else THANKS_STICKERS
+        cached_ids = set((DataManager.get_setting("owned_stickers") or {}).get("ids") or [])
+        # No usable sticker yet: look at the bought packs every hour, so a pack bought today works today
+        bought = self._owned_stickers(max_age=24 * 3600 if cached_ids & set(wanted) else 3600)
+        owned = [s for s in wanted if s in bought]
         phrases = DataManager.get_setting("comment_phrase_pick")  # chosen in Buffy; None = only without stickers
         if not isinstance(phrases, list):
             phrases = [] if owned else list(THANKS_PHRASES)
         # Buffy mixes everything chosen; with nothing chosen at all, the default phrases
         choices = [("", s) for s in owned] + [(t, "") for t in phrases] or [(t, "") for t in THANKS_PHRASES]
+        # Phrases the site's filter refused once are never sent again (since 2026-12 it rejects "thanks" texts)
+        refused = set(DataManager.get_setting("comment_phrases_refused") or [])
+        choices = [c for c in choices if c[1] or c[0] not in refused]
+        if not choices:
+            why = "сайт отклонил все выбранные фразы, а стикеров «спасибо» нет — купи паки со стикерами"
+            if day.get("said") != why:
+                day["said"] = why
+                self.log(f"💬 Комментарии: {why}.")
+            DataManager.set_setting("comment_day", day)
+            return
         text, sticker = random.choice([p for p in choices if (p[1] or p[0]) != day.get("last_sticker")] or choices)
         try:
             res = self.session.post("https://mangabuff.ru/comments", data={
@@ -2232,8 +2247,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             what = f"Стикер-спасибо #{sticker}" if sticker else f"«{text}»"
             self.log(f"💬 {what} под «{item['slug']}» т.{item['vol']} гл.{item['ch']} "
                      f"(задание {quest[0] + 1}/{quest[1]})")
+        elif text and not sticker and why.startswith("HTTP 422"):
+            # The site's text filter: drop this phrase for good and try another phrase or a sticker next time
+            DataManager.set_setting("comment_phrases_refused", sorted(refused | {text}))
+            self.log(f"⚠️ Сайт отклонил фразу «{text}» ({why}) — больше её не отправляю, пробую другие")
         else:
-            day["stopped"] = True
+            day["stopped"] = why or "error"
             sent = f"стикер #{sticker}" if sticker else f"фраза «{text}»"
             self.log(f"⚠️ Комментарий не отправлен ({sent}; {why}) — до завтра больше не пробую")
             self.notifier.notify_alert("комментарии", f"Сайт не принял комментарий под главой ({sent}; {why}). "

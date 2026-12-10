@@ -139,6 +139,35 @@ class CommentTests(unittest.TestCase):
         settings["comment_day"]["last_at"] = 0  # the next check comes later the same day
         self.run_once(settings, done=13).log.assert_not_called()
 
+    def test_phrase_refused_by_the_site_filter_is_dropped_not_the_whole_day(self):
+        import time
+        settings = {"comments_enabled": True, "owned_stickers": {"at": time.time(), "ids": []},
+                    "comment_phrase_pick": ["Спасибо за главу!"]}
+        self.run_once(settings, post_status=422)
+        self.assertEqual(settings["comment_phrases_refused"], ["Спасибо за главу!"])
+        self.assertFalse(settings["comment_day"]["stopped"])
+        b = self.run_once(settings)  # nothing left to send: says so instead of posting the refused phrase
+        b.session.post.assert_not_called()
+        self.assertIn("купи паки", b.log.call_args.args[0])
+
+    def test_without_thank_you_stickers_bought_packs_are_rechecked_hourly(self):
+        import time
+        settings = {"comments_enabled": True, "owned_stickers": {"at": time.time() - 2 * 3600, "ids": ["9999"]}}
+        bot = object.__new__(MangaMinerBot)
+        calls = []
+        bot._owned_stickers = lambda force=False, max_age=24 * 3600: calls.append(max_age) or {"8336"}
+        bot.log, bot.notifier, bot.session, bot.csrf_token = Mock(), Mock(), Mock(), "t"
+        bot._msk_now = lambda: dt.datetime(2026, 10, 31, 12)
+        bot.session.get.side_effect = lambda url, **kw: SimpleNamespace(status_code=200, text=BALANCE.format(3))
+        bot.session.post.return_value = SimpleNamespace(status_code=200)
+        items = [{"comment_id": "1", "slug": "a", "vol": 1, "ch": 1, "url": "u"}]
+        with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
+                patch("engine.DataManager.set_setting", side_effect=settings.__setitem__), \
+                patch("engine.DataManager.load_reading_state", return_value={"history": []}):
+            bot._comment_after_read(items)
+        self.assertEqual(calls, [3600])
+        self.assertEqual(bot.session.post.call_args.kwargs["data"]["sticker_id"], "8336")
+
     def test_refusal_stops_for_the_day(self):
         settings = {"comments_enabled": True}
         b = self.run_once(settings, post_status=403)
