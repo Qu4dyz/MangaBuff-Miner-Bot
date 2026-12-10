@@ -132,6 +132,13 @@ class CommentTests(unittest.TestCase):
         self.run_once(settings, done=13).session.post.assert_not_called()
         self.run_once(settings, done=12).session.post.assert_called_once()   # one was deleted: send again
 
+    def test_why_nothing_was_posted_is_logged_once_a_day(self):
+        settings = {"comments_enabled": True}
+        first = self.run_once(settings, done=13)
+        self.assertIn("13/13", first.log.call_args.args[0])
+        settings["comment_day"]["last_at"] = 0  # the next check comes later the same day
+        self.run_once(settings, done=13).log.assert_not_called()
+
     def test_refusal_stops_for_the_day(self):
         settings = {"comments_enabled": True}
         b = self.run_once(settings, post_status=403)

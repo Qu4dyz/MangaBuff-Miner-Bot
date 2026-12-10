@@ -2183,6 +2183,14 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             day["quest"] = quest[0]  # the site's own counter, shown in Telegram
             DataManager.set_setting("comment_day", day)
         if not quest or quest[0] >= quest[1]:
+            # Say once a day why nothing was posted: otherwise an enabled module looks simply broken
+            why = ("нет подходящей прочитанной главы — подожду новых" if not item
+                   else "не нашёл задание «Комментарии» на странице баланса" if not quest
+                   else f"задание на сегодня уже выполнено ({quest[0]}/{quest[1]})")
+            if day.get("said") != why:
+                day["said"] = why
+                DataManager.set_setting("comment_day", day)
+                self.log(f"💬 Комментарии: {why}.")
             return
         bought = self._owned_stickers()
         picked = DataManager.get_setting("comment_sticker_pick")  # chosen in Buffy; None = our thank-you list
