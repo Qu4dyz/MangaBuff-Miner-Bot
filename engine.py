@@ -2209,6 +2209,16 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             }, headers={"Accept": "application/json, text/javascript, */*; q=0.01", "X-CSRF-TOKEN": self.csrf_token,
                         "X-Requested-With": "XMLHttpRequest", "Referer": item["url"]}, timeout=10)
             ok, why = res.status_code == 200, f"HTTP {res.status_code}"
+            if not ok:  # the site says what it refused (a 422 names the field): keep it for the log
+                try:
+                    body = res.json()
+                    errors = body.get("errors") or {}
+                    detail = "; ".join(str(v[0] if isinstance(v, list) and v else v) for v in errors.values()) \
+                        or str(body.get("message") or "")
+                except Exception:
+                    detail = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", getattr(res, "text", "") or ""))[:160].strip()
+                if detail:
+                    why += f": {detail[:200]}"
         except Exception as e:
             ok, why = False, str(e)
         if ok:
@@ -2224,8 +2234,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                      f"(задание {quest[0] + 1}/{quest[1]})")
         else:
             day["stopped"] = True
-            self.log(f"⚠️ Комментарий не отправлен ({why}) — до завтра больше не пробую")
-            self.notifier.notify_alert("комментарии", f"Сайт не принял стикер под главой ({why}). До завтра бот комментарии не пишет, делать ничего не нужно.")
+            sent = f"стикер #{sticker}" if sticker else f"фраза «{text}»"
+            self.log(f"⚠️ Комментарий не отправлен ({sent}; {why}) — до завтра больше не пробую")
+            self.notifier.notify_alert("комментарии", f"Сайт не принял комментарий под главой ({sent}; {why}). "
+                                       "До завтра бот комментарии не пишет, делать ничего не нужно.")
         DataManager.set_setting("comment_day", day)
 
     def _comment_from_history(self, pool, titles, last_slug):
