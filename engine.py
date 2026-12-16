@@ -137,6 +137,8 @@ class ManualFailed(str):
 class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin):
     _live_channel = None  # class defaults too: helpers and tests build the bot without __init__
     _trade_lock = threading.RLock()
+    _live_cup_cond = threading.Condition()
+    _live_cup_states = {}  # fight id -> newest state pushed by the live channel
 
     def __init__(self, log_callback, progress_callback, stats_callback, proxy=None):
         self.log = log_callback       
@@ -1295,6 +1297,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             url = data.get("redirect_url") or (data.get("active_fight") or {}).get("url")
             if url:
                 self._live_join(url)
+        if event == "battle-manual-attack" and isinstance(data, dict) and data.get("fight_id"):
+            with self._live_cup_cond:
+                fid, old = str(data["fight_id"]), self._live_cup_states.get(str(data["fight_id"]))
+                if old is None or int(data.get("revision") or -1) > int(old.get("revision") or -1):
+                    self._live_cup_states = {fid: data}  # only the current fight is needed
+                self._live_cup_cond.notify_all()
         path = os.path.join(BASE_DIR, "cup_live_events.jsonl")
         try:
             if os.path.exists(path) and os.path.getsize(path) > 20 * 1024 * 1024:
@@ -1303,6 +1311,19 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 f.write(json.dumps({"at": time.time(), "event": event, "data": data}, ensure_ascii=False) + "\n")
         except Exception:
             pass
+
+    def _live_connected(self):
+        return bool(self._live_channel and self._live_channel.connected)
+
+    def _live_cup_wait(self, fight_id, after_revision, timeout):
+        """The newest live state of this fight newer than after_revision, waiting up to timeout s; else None."""
+        def newer():
+            state = self._live_cup_states.get(str(fight_id))
+            return state if state and int(state.get("revision") or -1) > int(after_revision) else None
+        with self._live_cup_cond:
+            if timeout > 0:
+                self._live_cup_cond.wait_for(newer, timeout)
+            return newer()
 
     def _on_live_announcement(self, data):
         """A notice the site shows to everyone at the top of the page (events, maintenance)."""
@@ -4541,7 +4562,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             raise
                         finally:
                             cup_busy[0] = cup_busy[0] or bool(DataManager.load_json(os.path.join(BASE_DIR, 'manual_arena_state.json')).get('active_fight'))
-                    self._run_module('evening_cup', _mod_cup, 5 * 60)
+                    # 15 min: a fight in progress is played to the end past the 3-minute cup budget
+                    self._run_module('evening_cup', _mod_cup, 15 * 60)
                     self._cup_fight_live = bool(cup_busy[0])
                     self._cup_fail_streak = getattr(self, '_cup_fail_streak', 0) + 1 if cup_failed[0] else 0
                     if self._cup_fail_streak >= 3 and not self._validate_session_with_server():

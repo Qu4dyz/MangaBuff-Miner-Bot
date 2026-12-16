@@ -1467,7 +1467,7 @@ class ManualArenaController:
 
     def fight(self, url, end, cancelled):
         join = getattr(self.bot, '_live_join', None)
-        if join:  # the live channel records this fight's events (not used for moves yet)
+        if join:  # the fight's states come to this room of the live channel
             join(url)
         response = get_html(self.bot.session, safe_url(url), timeout=10)
         response.raise_for_status()
@@ -1554,9 +1554,19 @@ class ManualArenaController:
                 ' revision=' + str(self.state.get('revision')))
             return 'finished'
 
-        while self.clock() < end and not cancelled():
-            if not fresh_post or self.clock() - self.received >= 2:
+        # The live channel pushes every new state of this fight about 0.5 s after the server: that is the main
+        # source, and the state request is the fallback (first read, or the channel quiet for a few seconds).
+        # A fight is never left on the module's time budget: leaving mid-turn lost 10 fights on 2026-12-16.
+        live_wait = getattr(self.bot, '_live_cup_wait', None)
+        live_on = getattr(self.bot, '_live_connected', None) or (lambda: False)
+        hard_end = end + 600
+        while (self.clock() < end or self.active_fight) and self.clock() < hard_end and not cancelled():
+            revision = self.state['revision'] if self.state else -1
+            data = live_wait(self.fight_id, revision, 0) if live_wait and self.state else None
+            if data is None and (self.state is None or not fresh_post and
+                                 self.clock() - self.received >= (6 if live_on() else 2)):
                 data = self.unwrap(self.get(endpoints['state']))
+            if data is not None:
                 if not self.accept(data):
                     raise ValueError('Invalid manual state revision or fight identity')
                 if not probed:
@@ -1593,7 +1603,11 @@ class ManualArenaController:
                         if kind == 'tactic' and payload.get('kind') == 'secret':
                             self.secret_disabled = True
                     continue
-            self.sleep(min(2, max(0, end - self.clock())))
+            pause = min(2, max(0, hard_end - self.clock()))
+            if live_wait and live_on():
+                live_wait(self.fight_id, self.state['revision'], pause)  # wakes as soon as a new state arrives
+            else:
+                self.sleep(pause)
         return 'budget'
 
     def run(self, max_seconds=120, cancelled=None, allow_repeat_attempts=False):

@@ -158,3 +158,47 @@ class CupRecordingTests(unittest.TestCase):
             lines = [json.loads(x) for x in open(os.path.join(d, "cup_live_events.jsonl"), encoding="utf-8")]
         b._live_channel.join.assert_called_once_with("/battle/fight/55")
         self.assertEqual([x["event"] for x in lines], ["battle-manual-matched", "battle-manual-attack"])
+
+
+class CupFightLoopTests(unittest.TestCase):
+    PAGE = ('<html><head><meta name="csrf-token" content="t"></head><body><div data-fight-id="55" '
+            'data-manual-state-url="/battle/x/state" data-manual-attack-url="/battle/x/attack" '
+            'data-manual-tactic-url="/battle/x/tactic" data-bottom-real-side="attacker" '
+            'data-current-user-id="7"></div></body></html>')
+
+    @staticmethod
+    def state(revision, turn_user, status="active"):
+        return {"fight_id": 55, "revision": revision, "current_turn_user_id": turn_user, "fight_status": status,
+                "server_time": 1000 + revision, "turn_deadline_at": 1025 + revision, "steps": [], "final": {},
+                "tactics": {}, "winner_user_id": 7 if status == "finished" else None}
+
+    def test_moves_come_from_the_live_channel_and_a_fight_outlives_the_budget(self):
+        import arena
+        now = [0.0]
+        live = [self.state(3, 7), self.state(4, 9), self.state(5, 7, "finished")]
+        bot = Mock()
+        bot._live_connected.return_value = True
+
+        def live_wait(fight_id, after, timeout):
+            now[0] += 1
+            return next((s for s in live if s["revision"] > after and now[0] >= 3 * (live.index(s) + 1)), None)
+        bot._live_cup_wait.side_effect = live_wait
+        gets = []
+
+        def get(url, **kw):
+            gets.append(url)
+            page = url.endswith("/state")
+            return SimpleNamespace(status_code=200, text=self.PAGE, raise_for_status=lambda: None,
+                                   json=lambda: self.state(1, 7), headers={})
+        bot.session.get.side_effect = get
+        c = arena.ManualArenaController(bot, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+        posts = []
+        with patch("arena.choose_action", return_value=("attack", {"from_card_user_id": 1, "target_card_user_id": 2})), \
+                patch("arena.post_once", side_effect=lambda s, u, **kw: posts.append(kw["data"]["expected_revision"]) or
+                      SimpleNamespace(raise_for_status=lambda: None,
+                                      json=lambda: self.state(kw["data"]["expected_revision"] + 1, 9))), \
+                patch("arena.get_html", side_effect=lambda s, u, **kw: get(u)):
+            result = c.fight("https://mangabuff.ru/battle/fight/55", end=1, cancelled=lambda: False)
+        self.assertEqual(result, "finished")             # played past end=1 instead of leaving mid-fight
+        self.assertEqual(posts, [1, 3])                   # the second move answered the channel's state
+        self.assertEqual(sum(u.endswith("/state") for u in gets), 1)  # one state request: the first read
