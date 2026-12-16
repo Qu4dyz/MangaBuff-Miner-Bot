@@ -30,12 +30,13 @@ def parse_trade(message):
 
 
 class LiveChannel:
-    """Keeps one connection open in a background thread and calls on_trade(trade_id, author) for new offers."""
+    """Keeps one connection open in a background thread and hands each listened event to its handler:
+    handlers maps an event name (new-sendNewTrade, new-notifyClubNewCard, ...) to a callable(data)."""
 
-    def __init__(self, cookies, user_id, on_trade, log, user_agent):
+    def __init__(self, cookies, user_id, handlers, log, user_agent):
         self.cookie_header = "; ".join(f"{k}={v}" for k, v in (cookies or {}).items())
         self.user_id = int(user_id)
-        self.on_trade = on_trade
+        self.handlers = dict(handlers)
         self.log = log
         self.user_agent = user_agent
         self._stop = threading.Event()
@@ -70,7 +71,8 @@ class LiveChannel:
             self._client = client
             client.on("connect", lambda: self._joined(client))
             client.on("disconnect", self._lost)
-            client.on("new-sendNewTrade", self._trade)
+            for name in self.handlers:
+                client.on(name, lambda data=None, name=name: self._dispatch(name, data))
             try:
                 client.connect(SOCKET_URL, transports=["websocket"], wait_timeout=25,
                                headers={"Cookie": self.cookie_header, "Origin": "https://mangabuff.ru",
@@ -90,17 +92,14 @@ class LiveChannel:
     def _joined(self, client):
         client.emit("joinRoom", {"room": "/", "userId": self.user_id})
         if not self.connected:
-            self.log("📡 Живой канал сайта подключён: о новых обменах узнаю сразу.")
+            self.log("📡 Живой канал сайта подключён: обмены, карта клуба и объявления сайта приходят сразу.")
         self.connected = True
 
     def _lost(self, *args):
         self.connected = False
 
-    def _trade(self, data):
-        trade_id, author = parse_trade(data)
-        if not trade_id:
-            return
+    def _dispatch(self, name, data):
         try:
-            self.on_trade(trade_id, author)
-        except Exception as e:
-            self.log(f"⚠️ Живой канал: не удалось обработать обмен #{trade_id}: {e}")
+            self.handlers[name](data)
+        except Exception as e:  # one broken handler must not take the channel down
+            self.log(f"⚠️ Живой канал: не удалось обработать событие {name}: {e}")

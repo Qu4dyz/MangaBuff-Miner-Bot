@@ -1203,6 +1203,19 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             self.log(f"⚠️ Ошибка получения информации об обмене #{tid}: {ex}")
             return None
 
+    def _side_session(self):
+        """A separate session with the bot's cookies and proxy, for work done from the live channel's thread
+        while the bot's own session may be busy reading or fighting."""
+        raw = create_raw_session(proxy=self.proxy)
+        load_cookies_into(raw, cookies_to_dict(self.session))
+        return raw
+
+    def _live_trade_event(self, data):
+        from live_channel import parse_trade
+        tid, author = parse_trade(data)
+        if tid:
+            self._on_live_trade(tid, author)
+
     def _on_live_trade(self, tid, author):
         """A trade offer pushed by the live channel: send it now, from the channel's thread, with its own
         session (the bot's may be busy reading or fighting). The lock keeps the page check from sending
@@ -1211,8 +1224,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             notified = {str(x) for x in DataManager.get_setting("notified_trade_ids", [])}
             if str(tid) in notified:
                 return
-            raw = create_raw_session(proxy=self.proxy)
-            load_cookies_into(raw, cookies_to_dict(self.session))
+            raw = self._side_session()
             user_name = self._notify_trade(str(tid), raw, author=author)
             if user_name is None:
                 return  # the page check will try again
@@ -1221,6 +1233,65 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             DataManager.set_setting("tracked_active_trades", tracked)
             DataManager.set_setting("notified_trade_ids", sorted(notified | {str(tid)}))
             self.log(f"📡 Обмен #{tid} пришёл по живому каналу — сообщение отправлено сразу.")
+        # The site sends no event when an offer is cancelled: look at this fresh one every minute for 10 min,
+        # so a quick cancel is reported in a minute instead of at the next page check
+        threading.Thread(target=self._follow_live_trade, args=(str(tid), raw), daemon=True,
+                         name=f"trade-{tid}").start()
+
+    def _follow_live_trade(self, tid, raw, checks=10, every=60):
+        failed = None
+        for _ in range(checks):
+            time.sleep(every)
+            if not self.running and self._live_channel is None:
+                return
+            try:
+                res = raw.get(f"https://mangabuff.ru/trades/{tid}/preview", timeout=10)
+                status = res.json().get("status") if res.status_code == 200 else None
+                if res.status_code != 200 and failed is None:
+                    failed = f"HTTP {res.status_code}"
+            except Exception as e:
+                failed = failed or type(e).__name__
+                continue
+            if status not in ("canceled", "accepted", "rejected"):
+                continue
+            with self._trade_lock:
+                tracked = DataManager.get_setting("tracked_active_trades", {}) or {}
+                info = tracked.pop(tid, None)
+                if info is None:
+                    return  # the page check already reported it
+                DataManager.set_setting("tracked_active_trades", tracked)
+            self.notifier.notify_trade_status(tid, info.get("user_name", "Пользователь"), status)
+            self.log(f"ℹ️ Статус обмена #{tid} ({info.get('user_name', 'Пользователь')}): {status} — замечено сразу")
+            return
+        if failed:  # never silent: the page check will still report it, just later
+            self.log(f"⚠️ Обмен #{tid}: быстрая проверка отмены не дошла до сайта ({failed}) — узнаю обычной проверкой.")
+
+    def _on_live_club_card(self, data):
+        """The club got a new card to search for: check at once whether this account has it (the usual club
+        check, which only writes when the card is in the collection)."""
+        html = data.get("message", "") if isinstance(data, dict) else str(data or "")
+        found = re.search(r'href="(/clubs/[^"/]+/boost)"', html)
+        if not found or not DataManager.get_setting("club_enabled", True):
+            return
+        url = "https://mangabuff.ru" + found.group(1)
+        raw = self._side_session()
+        res = raw.get(url, timeout=15)
+        if res.status_code != 200 or is_anti_bot_page(res):
+            self.log(f"📡 Новая цель поиска в клубе — страницу вклада открыть не удалось (HTTP {res.status_code}), "
+                     "проверю обычным циклом клуба.")
+            return
+        self.log("📡 Новая цель поиска в клубе — проверяю, есть ли эта карта у тебя.")
+        self._process_card_contribution_alert(BeautifulSoup(res.text, "html.parser"), url, session=raw)
+
+    def _on_live_announcement(self, data):
+        """A notice the site shows to everyone at the top of the page (events, maintenance)."""
+        html = data.get("message", "") if isinstance(data, dict) else str(data or "")
+        text = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html))).strip()
+        if not text or text == getattr(self, "_last_live_announcement", None):
+            return
+        self._last_live_announcement = text
+        self.log(f"📢 Объявление сайта: {text[:300]}")
+        self.notifier.notify_alert("объявление сайта", text[:800], icon="📢")
 
     def _start_live_channel(self):
         """Open the site's live channel for instant trade offers, if the setting allows and the id is known."""
@@ -1228,8 +1299,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             return
         try:
             from live_channel import LiveChannel
-            self._live_channel = LiveChannel(cookies_to_dict(self.session), self.user_id,
-                                             self._on_live_trade, self.log, CHROME_UA)
+            self._live_channel = LiveChannel(cookies_to_dict(self.session), self.user_id, {
+                "new-sendNewTrade": self._live_trade_event,
+                "new-notifyClubNewCard": self._on_live_club_card,
+                "new-NotifyForUsers": self._on_live_announcement,
+            }, self.log, CHROME_UA)
             self._live_channel.start()
         except Exception as e:
             self.log(f"📡 Живой канал сайта не запустился ({e}) — обмены проверяю как раньше.")

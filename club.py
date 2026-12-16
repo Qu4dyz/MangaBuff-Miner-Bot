@@ -184,7 +184,7 @@ class ClubAutomationMixin:
 
         return finished
 
-    def _process_card_contribution_alert(self, soup, boost_url: str):
+    def _process_card_contribution_alert(self, soup, boost_url: str, session=None):
         """Check rotating card requested by club; alert user via TG if available in collection."""
         boost_box = soup.select_one(".club-boost--content")
         if not boost_box:
@@ -229,7 +229,7 @@ class ClubAutomationMixin:
             if not img_url.startswith("http"):
                 img_url = "https://mangabuff.ru" + img_url
             try:
-                img_resp = self.session.get(img_url, timeout=10)
+                img_resp = (session or self.session).get(img_url, timeout=10)
                 if img_resp.status_code == 200:
                     photo_bytes = img_resp.content
             except Exception:

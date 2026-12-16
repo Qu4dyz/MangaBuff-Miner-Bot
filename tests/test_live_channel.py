@@ -26,40 +26,83 @@ class ParseTests(unittest.TestCase):
 
 
 class ChannelTests(unittest.TestCase):
-    def test_trade_event_reaches_the_bot_and_a_failure_is_only_logged(self):
+    def test_each_event_goes_to_its_handler_and_a_failure_is_only_logged(self):
         got, log = [], Mock()
-        ch = LiveChannel({"a": "b"}, 5, lambda tid, author: got.append((tid, author)), log, "UA")
-        ch._trade(NOTICE)
-        self.assertEqual(got, [("96919255", "signoredelle0m")])
-        ch.on_trade = Mock(side_effect=RuntimeError("boom"))
-        ch._trade(NOTICE)
-        self.assertIn("96919255", log.call_args.args[0])
+        ch = LiveChannel({"a": "b"}, 5, {"new-sendNewTrade": got.append}, log, "UA")
+        ch._dispatch("new-sendNewTrade", NOTICE)
+        self.assertEqual(got, [NOTICE])
+        ch.handlers["new-sendNewTrade"] = Mock(side_effect=RuntimeError("boom"))
+        ch._dispatch("new-sendNewTrade", NOTICE)
+        self.assertIn("new-sendNewTrade", log.call_args.args[0])
 
     def test_without_the_library_the_bot_keeps_its_page_checks(self):
         log = Mock()
-        ch = LiveChannel({}, 5, Mock(), log, "UA")
+        ch = LiveChannel({}, 5, {}, log, "UA")
         with patch.dict(sys.modules, {"socketio": None}):
             ch._run()
         self.assertIn("python-socketio", log.call_args.args[0])
 
     def test_join_uses_the_accounts_own_id(self):
         client, log = Mock(), Mock()
-        LiveChannel({}, 1574055, Mock(), log, "UA")._joined(client)
+        LiveChannel({}, 1574055, {}, log, "UA")._joined(client)
         client.emit.assert_called_once_with("joinRoom", {"room": "/", "userId": 1574055})
 
 
+class ClubAndNoticeTests(unittest.TestCase):
+    CLUB = {"message": "<a href=\"/clubs/klub-garemshchikov/boost\" class=\"club-card-notify\"><img "
+                       "src=\"/img/cards/x.png?21\"> <div>Новая цель поиска в клубе</div></a>"}
+
+    def bot(self):
+        b = object.__new__(MangaMinerBot)
+        b.log, b.notifier = Mock(), Mock()
+        return b
+
+    def test_new_club_card_runs_the_usual_have_it_check_on_the_boost_page(self):
+        b = self.bot()
+        page = SimpleNamespace(status_code=200, text="<div class='club-boost--content'></div>", headers={})
+        side = Mock()
+        side.get.return_value = page
+        b._side_session = lambda: side
+        b._process_card_contribution_alert = Mock()
+        with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: d):
+            b._on_live_club_card(self.CLUB)
+        side.get.assert_called_once_with("https://mangabuff.ru/clubs/klub-garemshchikov/boost", timeout=15)
+        self.assertEqual(b._process_card_contribution_alert.call_args.kwargs["session"], side)
+
+    def test_site_announcement_goes_to_telegram_once(self):
+        b = self.bot()
+        b._on_live_announcement({"message": "<b>Новогодний ивент</b> начался!"})
+        b._on_live_announcement({"message": "<b>Новогодний ивент</b> начался!"})
+        b.notifier.notify_alert.assert_called_once()
+        self.assertIn("Новогодний ивент начался!", b.notifier.notify_alert.call_args.args[1])
+
+
 class LiveTradeTests(unittest.TestCase):
+    def test_a_quick_cancel_is_reported_from_the_follow_up_check(self):
+        b = object.__new__(MangaMinerBot)
+        b.log, b.notifier, b.running = Mock(), Mock(), True
+        raw = Mock()
+        raw.get.side_effect = [SimpleNamespace(status_code=200, json=lambda: {"status": "pending"}),
+                               SimpleNamespace(status_code=200, json=lambda: {"status": "canceled"})]
+        settings = {"tracked_active_trades": {"7": {"user_name": "Rei"}}}
+        with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
+                patch("engine.DataManager.set_setting", side_effect=settings.__setitem__), \
+                patch("engine.time.sleep"):
+            b._follow_live_trade("7", raw)
+        b.notifier.notify_trade_status.assert_called_once_with("7", "Rei", "canceled")
+        self.assertEqual(settings["tracked_active_trades"], {})  # the page check will not report it again
+
     def bot(self, settings):
         b = object.__new__(MangaMinerBot)
         b.log, b.proxy, b.session = Mock(), None, Mock()
         b._notify_trade = Mock(return_value="signoredelle0m")
+        b._side_session = Mock
         return b
 
     def run_live(self, settings, b):
         with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
                 patch("engine.DataManager.set_setting", side_effect=settings.__setitem__), \
-                patch("engine.create_raw_session", return_value=Mock()), \
-                patch("engine.load_cookies_into"), patch("engine.cookies_to_dict", return_value={}):
+                patch("engine.threading.Thread"):
             b._on_live_trade("96919255", "signoredelle0m")
 
     def test_live_trade_is_sent_once_and_remembered_for_the_page_check(self):
