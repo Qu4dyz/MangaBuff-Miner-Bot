@@ -33,10 +33,11 @@ class LiveChannel:
     """Keeps one connection open in a background thread and hands each listened event to its handler:
     handlers maps an event name (new-sendNewTrade, new-notifyClubNewCard, ...) to a callable(data)."""
 
-    def __init__(self, cookies, user_id, handlers, log, user_agent):
+    def __init__(self, cookies, user_id, handlers, log, user_agent, rooms=("/",)):
         self.cookie_header = "; ".join(f"{k}={v}" for k, v in (cookies or {}).items())
         self.user_id = int(user_id)
         self.handlers = dict(handlers)
+        self.rooms = list(dict.fromkeys(rooms))  # joined again after every reconnect
         self.log = log
         self.user_agent = user_agent
         self._stop = threading.Event()
@@ -89,8 +90,21 @@ class LiveChannel:
             delay = min(delay * 2, 300)
         self.connected = False
 
+    def join(self, room):
+        """Enter one more room (a page path, as the site's page does), now and after reconnects."""
+        if room in self.rooms:
+            return
+        self.rooms.append(room)
+        client = self._client
+        if self.connected and client is not None:
+            try:
+                client.emit("joinRoom", {"room": room, "userId": self.user_id})
+            except Exception:
+                pass
+
     def _joined(self, client):
-        client.emit("joinRoom", {"room": "/", "userId": self.user_id})
+        for room in self.rooms:
+            client.emit("joinRoom", {"room": room, "userId": self.user_id})
         if not self.connected:
             self.log("📡 Живой канал сайта подключён: обмены, карта клуба и объявления сайта приходят сразу.")
         self.connected = True

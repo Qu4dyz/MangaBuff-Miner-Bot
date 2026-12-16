@@ -131,3 +131,30 @@ class LiveTradeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CupRecordingTests(unittest.TestCase):
+    def test_extra_room_is_joined_now_and_after_a_reconnect(self):
+        client = Mock()
+        ch = LiveChannel({}, 7, {}, Mock(), "UA", rooms=("/", "/battle/tournament"))
+        ch._client, ch.connected = client, True
+        ch.join("/battle/fight/123")
+        ch.join("/battle/fight/123")  # once only
+        client.emit.assert_called_once_with("joinRoom", {"room": "/battle/fight/123", "userId": 7})
+        client.reset_mock()
+        ch._joined(client)
+        self.assertEqual([c.args[1]["room"] for c in client.emit.call_args_list],
+                         ["/", "/battle/tournament", "/battle/fight/123"])
+
+    def test_cup_events_are_recorded_and_a_match_joins_the_fight_room(self):
+        import json
+        import tempfile
+        b = object.__new__(MangaMinerBot)
+        b._live_channel = Mock()
+        with tempfile.TemporaryDirectory() as d, patch("engine.BASE_DIR", d):
+            b._on_live_cup({"status": "matched", "redirect_url": "https://mangabuff.ru/battle/fight/55"},
+                           "battle-manual-matched")
+            b._on_live_cup({"turn": 2}, "battle-manual-attack")
+            lines = [json.loads(x) for x in open(os.path.join(d, "cup_live_events.jsonl"), encoding="utf-8")]
+        b._live_channel.join.assert_called_once_with("/battle/fight/55")
+        self.assertEqual([x["event"] for x in lines], ["battle-manual-matched", "battle-manual-attack"])

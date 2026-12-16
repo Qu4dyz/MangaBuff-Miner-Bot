@@ -1283,6 +1283,27 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         self.log("📡 Новая цель поиска в клубе — проверяю, есть ли эта карта у тебя.")
         self._process_card_contribution_alert(BeautifulSoup(res.text, "html.parser"), url, session=raw)
 
+    def _live_join(self, url_or_path):
+        """Listen in the room of a page the bot works on (the cup fight page): its events come only there."""
+        if self._live_channel:
+            self._live_channel.join(urlsplit(url_or_path).path or url_or_path)
+
+    def _on_live_cup(self, data, event):
+        """Cup events, only recorded for now (cup_live_events.jsonl next to the bot's own cup log), to compare
+        them with the bot's moves before it is allowed to play by them."""
+        if event == "battle-manual-matched" and isinstance(data, dict):
+            url = data.get("redirect_url") or (data.get("active_fight") or {}).get("url")
+            if url:
+                self._live_join(url)
+        path = os.path.join(BASE_DIR, "cup_live_events.jsonl")
+        try:
+            if os.path.exists(path) and os.path.getsize(path) > 20 * 1024 * 1024:
+                os.replace(path, path + ".1")  # keep two files of 20 MB at most
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": time.time(), "event": event, "data": data}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
     def _on_live_announcement(self, data):
         """A notice the site shows to everyone at the top of the page (events, maintenance)."""
         html = data.get("message", "") if isinstance(data, dict) else str(data or "")
@@ -1303,7 +1324,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 "new-sendNewTrade": self._live_trade_event,
                 "new-notifyClubNewCard": self._on_live_club_card,
                 "new-NotifyForUsers": self._on_live_announcement,
-            }, self.log, CHROME_UA)
+                "battle-manual-matched": lambda data: self._on_live_cup(data, "battle-manual-matched"),
+                "battle-manual-attack": lambda data: self._on_live_cup(data, "battle-manual-attack"),
+            }, self.log, CHROME_UA, rooms=("/", "/battle/tournament"))
             self._live_channel.start()
         except Exception as e:
             self.log(f"📡 Живой канал сайта не запустился ({e}) — обмены проверяю как раньше.")
@@ -4481,6 +4504,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 from datetime import datetime, timezone, timedelta
                 msk_today = datetime.now(timezone(timedelta(hours=3))).date()
                 self._touch_heartbeat()
+                self._start_live_channel()  # no-op when it runs; a start that failed (no user id yet) is retried
                 # Awake now: the app must not keep showing "resting until" from the last sleep
                 self._persist_panel_state(next_action=None, next_wait_sec=0)
 

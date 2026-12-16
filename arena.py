@@ -1466,6 +1466,9 @@ class ManualArenaController:
             pass
 
     def fight(self, url, end, cancelled):
+        join = getattr(self.bot, '_live_join', None)
+        if join:  # the live channel records this fight's events (not used for moves yet)
+            join(url)
         response = get_html(self.bot.session, safe_url(url), timeout=10)
         response.raise_for_status()
         self._page_html = response.text

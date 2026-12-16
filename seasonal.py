@@ -17,6 +17,11 @@ SEASONAL_PROBE_PATHS: Tuple[Tuple[str, str], ...] = (
     ("/event", "Ивент — главная"),
     ("/event/boost", "Ивент — boost"),
     ("/event/pack", "Ивент — праздничные активности"),
+    # New Year: the site's code already has the fair and the gift feed (room /newyear/gifts), seen 2026-12-15
+    ("/newyear", "Новый год — главная"),
+    ("/newyear/gifts", "Новый год — подарки"),
+    ("/newyear/fair", "Новый год — ярмарка"),
+    ("/newyear/pack", "Новый год — паки"),
 )
 
 SETTING_ALERTED = "seasonal_alerted_paths"
