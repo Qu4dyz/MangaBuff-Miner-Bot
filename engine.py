@@ -21,6 +21,7 @@ from utils import (
 from http_session import (
     CHROME_UA,
     GuardedSession,
+    cookies_to_dict,
     create_raw_session,
     has_curl_cffi,
     is_anti_bot_page,
@@ -134,6 +135,8 @@ class ManualFailed(str):
 
 
 class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin):
+    _live_channel = None  # class defaults too: helpers and tests build the bot without __init__
+    _trade_lock = threading.RLock()
 
     def __init__(self, log_callback, progress_callback, stats_callback, proxy=None):
         self.log = log_callback       
@@ -186,6 +189,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         self.csrf_token = None
         self.user_agent = CHROME_UA
         self.user_id = None
+        self._trade_lock = threading.RLock()  # the page check and the live channel never send one offer twice
+        self._live_channel = None
         self.current_balance = 0
         self.diamonds_balance = 0
         self.daily_reward_claimed = False
@@ -1102,7 +1107,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception:
             return False
 
-    def _download_image_bytes(self, img_path_or_url, referer="https://mangabuff.ru/", retries=3):
+    def _download_image_bytes(self, img_path_or_url, referer="https://mangabuff.ru/", retries=3, session=None):
         """Download card/image bytes via raw session; validate magic header."""
         if not img_path_or_url:
             return None
@@ -1111,7 +1116,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             if str(img_path_or_url).startswith("/")
             else img_path_or_url
         )
-        raw = self.session._s if hasattr(self.session, "_s") else self.session
+        raw = session or (self.session._s if hasattr(self.session, "_s") else self.session)
         last_err = None
         for attempt in range(retries):
             try:
@@ -1141,6 +1146,94 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             self.log(f"⚠️ Не удалось скачать картинку: {last_err}")
         return None
 
+    def _notify_trade(self, tid, session, author=None):
+        """Send one trade offer to Telegram with its cards; returns the other user's name, or None when not sent.
+        session is the bot's own, or a separate one when the live channel calls from its thread."""
+        try:
+            preview_res = session.get(f"https://mangabuff.ru/trades/{tid}/preview", timeout=10)
+            if preview_res.status_code != 200:
+                user_name = author or "Пользователь"
+                delivered, detail = self.notifier.notify_trade_offer(tid, user_name, wait=True)
+                if not delivered:
+                    self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
+                    return None
+                self.log(f"🤝 Обнаружено предложение обмена #{tid}"
+                         + (f" от {user_name}" if author else "") + "! Отправлено в Telegram.")
+                return user_name
+            pdata = preview_res.json()
+            user_name = pdata.get("other_user", {}).get("name", author or "Пользователь")
+
+            def _card_label(c):
+                c_name = c.get("name", "Карта")
+                c_num = c.get("copy_number")
+                if c_num and int(c_num) < 1000000:
+                    num_str = f" (#{int(c_num):06d})"
+                elif c_num:
+                    num_str = f" (#{c_num})"
+                else:
+                    num_str = ""
+                return f"«{c_name}»{num_str}"
+
+            raw = session._s if hasattr(session, "_s") else session
+
+            def _download_card_image(c):
+                return self._download_image_bytes(c.get("image"), referer="https://mangabuff.ru/trades", session=raw)
+
+            recv_list = pdata.get("receive_cards", []) or []
+            give_list = pdata.get("give_cards", []) or []
+            recv_cards = [_card_label(c) for c in recv_list]
+            give_cards = [_card_label(c) for c in give_list]
+            recv_photos = [p for p in (_download_card_image(c) for c in recv_list) if p]
+            give_photos = [p for p in (_download_card_image(c) for c in give_list) if p]
+            if (recv_list and not recv_photos) or (give_list and not give_photos):
+                self.log(
+                    f"⚠️ Обмен #{tid}: картинки частично не загрузились "
+                    f"(recv {len(recv_photos)}/{len(recv_list)}, give {len(give_photos)}/{len(give_list)})"
+                )
+            delivered, detail = self.notifier.notify_trade_offer(
+                tid, user_name, recv_cards, give_cards,
+                receive_photos=recv_photos, give_photos=give_photos, wait=True,
+            )
+            if not delivered:
+                self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
+                return None
+            self.log(f"🤝 Обнаружено предложение обмена #{tid} от {user_name}! Отправлено в Telegram.")
+            return user_name
+        except Exception as ex:
+            self.log(f"⚠️ Ошибка получения информации об обмене #{tid}: {ex}")
+            return None
+
+    def _on_live_trade(self, tid, author):
+        """A trade offer pushed by the live channel: send it now, from the channel's thread, with its own
+        session (the bot's may be busy reading or fighting). The lock keeps the page check from sending
+        the same offer twice."""
+        with self._trade_lock:
+            notified = {str(x) for x in DataManager.get_setting("notified_trade_ids", [])}
+            if str(tid) in notified:
+                return
+            raw = create_raw_session(proxy=self.proxy)
+            load_cookies_into(raw, cookies_to_dict(self.session))
+            user_name = self._notify_trade(str(tid), raw, author=author)
+            if user_name is None:
+                return  # the page check will try again
+            tracked = DataManager.get_setting("tracked_active_trades", {}) or {}
+            tracked[str(tid)] = {"user_name": user_name, "last_status": "pending"}
+            DataManager.set_setting("tracked_active_trades", tracked)
+            DataManager.set_setting("notified_trade_ids", sorted(notified | {str(tid)}))
+            self.log(f"📡 Обмен #{tid} пришёл по живому каналу — сообщение отправлено сразу.")
+
+    def _start_live_channel(self):
+        """Open the site's live channel for instant trade offers, if the setting allows and the id is known."""
+        if self._live_channel or not DataManager.get_setting("live_channel_enabled", True) or not self.user_id:
+            return
+        try:
+            from live_channel import LiveChannel
+            self._live_channel = LiveChannel(cookies_to_dict(self.session), self.user_id,
+                                             self._on_live_trade, self.log, CHROME_UA)
+            self._live_channel.start()
+        except Exception as e:
+            self.log(f"📡 Живой канал сайта не запустился ({e}) — обмены проверяю как раньше.")
+
     def check_trade_offers(self):
         """
         Check for incoming trade proposals on MangaBuff.
@@ -1148,6 +1241,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         2. Retrieves trade preview JSON (initiator, give cards, receive cards).
         3. Sends Telegram alert with details and direct link.
         """
+        with self._trade_lock:
+            return self._check_trade_offers_locked()
+
+    def _check_trade_offers_locked(self):
         try:
             trades_found = []
 
@@ -1188,65 +1285,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             tracked_active_trades = DataManager.get_setting("tracked_active_trades", {})
 
             for tid in new_trades:
-                try:
-                    preview_res = self.session.get(f"https://mangabuff.ru/trades/{tid}/preview", timeout=10)
-                    if preview_res.status_code == 200:
-                        pdata = preview_res.json()
-                        user_name = pdata.get("other_user", {}).get("name", "Пользователь")
-
-                        def _card_label(c):
-                            c_name = c.get("name", "Карта")
-                            c_num = c.get("copy_number")
-                            if c_num and int(c_num) < 1000000:
-                                num_str = f" (#{int(c_num):06d})"
-                            elif c_num:
-                                num_str = f" (#{c_num})"
-                            else:
-                                num_str = ""
-                            return f"«{c_name}»{num_str}"
-
-                        def _download_card_image(c):
-                            return self._download_image_bytes(
-                                c.get("image"),
-                                referer="https://mangabuff.ru/trades",
-                            )
-
-                        recv_list = pdata.get("receive_cards", []) or []
-                        give_list = pdata.get("give_cards", []) or []
-                        recv_cards = [_card_label(c) for c in recv_list]
-                        give_cards = [_card_label(c) for c in give_list]
-                        recv_photos = [p for p in (_download_card_image(c) for c in recv_list) if p]
-                        give_photos = [p for p in (_download_card_image(c) for c in give_list) if p]
-                        if (recv_list and not recv_photos) or (give_list and not give_photos):
-                            self.log(
-                                f"⚠️ Обмен #{tid}: картинки частично не загрузились "
-                                f"(recv {len(recv_photos)}/{len(recv_list)}, give {len(give_photos)}/{len(give_list)})"
-                            )
-
-                        delivered, detail = self.notifier.notify_trade_offer(
-                            tid,
-                            user_name,
-                            recv_cards,
-                            give_cards,
-                            receive_photos=recv_photos,
-                            give_photos=give_photos,
-                            wait=True,
-                        )
-                        if not delivered:
-                            self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
-                            continue
-                        self.log(f"🤝 Обнаружено предложение обмена #{tid} от {user_name}! Отправлено в Telegram.")
-                        tracked_active_trades[str(tid)] = {"user_name": user_name, "last_status": pdata.get("status", "pending")}
-                    else:
-                        delivered, detail = self.notifier.notify_trade_offer(tid, "Пользователь", wait=True)
-                        if not delivered:
-                            self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
-                            continue
-                        self.log(f"🤝 Обнаружено предложение обмена #{tid}! Отправлено в Telegram.")
-                        tracked_active_trades[str(tid)] = {"user_name": "Пользователь", "last_status": "pending"}
+                user_name = self._notify_trade(tid, self.session)
+                if user_name is not None:
+                    tracked_active_trades[str(tid)] = {"user_name": user_name, "last_status": "pending"}
                     notified_set.add(tid)
-                except Exception as ex:
-                    self.log(f"⚠️ Ошибка получения информации об обмене #{tid}: {ex}")
 
             # Monitor tracked active trades for cancellation / acceptance
             for active_tid, t_info in list(tracked_active_trades.items()):
@@ -3658,6 +3700,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
     def stop(self):
         self._stop_requested = True  # run_daemon must not switch running back on after this
         self.running = False
+        if self._live_channel:
+            self._live_channel.stop()
+            self._live_channel = None
         # Abort the current module too, so Stop doesn't wait for a whole cup fight
         self._module_abort.set()
         self.log(tr("log_stopping"))
@@ -4342,6 +4387,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         self.ensure_site_access()
         self.refresh_profile()
         self.refresh_halloween_info()
+        self._start_live_channel()
 
         # Fill the stats panel now instead of after the first full cycle
         try:
@@ -4687,6 +4733,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         break
                     self._touch_heartbeat()
                     time.sleep(1)
+        if self._live_channel:  # a finished daemon must not keep posting trades next to its replacement
+            self._live_channel.stop()
+            self._live_channel = None
 
     def _validate_session_with_server(self):
         """Make a lightweight GET request to verify the session is still valid."""

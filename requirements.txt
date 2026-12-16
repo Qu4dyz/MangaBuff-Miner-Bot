@@ -4,3 +4,5 @@ python-dotenv>=1.0.0
 packaging
 urllib3
 curl_cffi>=0.7.0
+python-socketio[client]>=5.11
+websocket-client>=1.7

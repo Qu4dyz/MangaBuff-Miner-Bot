@@ -61,6 +61,7 @@ jobs:
           --include-package=curl_cffi --include-package-data=curl_cffi `
           --include-package=clr_loader --include-package-data=clr_loader `
           --include-package=pythonnet --include-package-data=pythonnet `
+          --include-module=live_channel --include-package=socketio --include-package=engineio --include-package=websocket `
           --nofollow-import-to=tkinter `
           --company-name=Buffy --product-name=Buffy `
           --file-version=${{ steps.ver.outputs.version }} --product-version=${{ steps.ver.outputs.version }} `
