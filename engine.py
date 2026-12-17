@@ -139,6 +139,19 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
     _trade_lock = threading.RLock()
     _live_cup_cond = threading.Condition()
     _live_cup_states = {}  # fight id -> newest state pushed by the live channel
+    _cup_thread = None
+    _cup_fail_streak = 0
+    _tls = threading.local()  # the cup's thread talks to the site through its own session
+
+    @property
+    def session(self):
+        # curl_cffi sessions are not thread-safe: the cup's thread gets its own, everyone else the bot's
+        own = getattr(self._tls, "session", None)
+        return own if own is not None else self.__dict__.get("_main_session")
+
+    @session.setter
+    def session(self, value):
+        self.__dict__["_main_session"] = value
 
     def __init__(self, log_callback, progress_callback, stats_callback, proxy=None):
         self.log = log_callback       
@@ -226,6 +239,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             self._heartbeat_at = time.monotonic()
 
     def _module_cancelled(self):
+        if self._cup_thread is not None and threading.current_thread() is self._cup_thread:
+            return not self.running  # the main loop's module aborts are not the cup's business
         return self._module_abort.is_set()
 
     def _alive(self):
@@ -4221,8 +4236,6 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         return True
 
     def _drain_manual_queue(self):
-        if getattr(self, "_cup_fight_live", False):
-            return  # a manual step could take minutes and lose the fight on the turn timer
         self._draining = True
         try:
             while self._manual_queue and self.running:
@@ -4261,6 +4274,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         from datetime import datetime, timezone, timedelta
 
         msk_today = datetime.now(timezone(timedelta(hours=3))).date()
+        if name in ("arena", "seals") and self._cup_running():
+            return ManualFailed("идёт кубок, колоду сейчас трогать нельзя. Запусти после 22:00 МСК")
         if name == "daily":
             self.ping_daily_visit()
             if DataManager.get_setting("visit_ping_day") == str(msk_today):
@@ -4486,12 +4501,57 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         finally:
             out.update(card_wait_sec=card_wait_sec, chapters_wait_sec=chapters_wait_sec, ch_read=ch_read, ch_max=ch_max, cards_found=cards_found, cards_max=cards_max)
 
+    def _cup_running(self):
+        return bool(self._cup_thread and self._cup_thread.is_alive())
+
+    def _cup_window(self):
+        return 19 <= self._msk_now().hour < 22 and DataManager.get_setting('arena_cup_enabled', True)
+
+    def _start_cup_thread(self):
+        """The cup plays in its own thread for the whole 19–22 window, so mining, reading, the tower and the
+        rest keep going instead of waiting three hours behind it."""
+        if self._cup_running() or not self._cup_window():
+            return
+        self._cup_thread = threading.Thread(target=self._cup_loop, name="mb-cup", daemon=True)
+        self._cup_thread.start()
+
+    def _cup_session(self):
+        raw = self._side_session()
+        raw.headers.update(dict(self.session.headers))
+        return GuardedSession(raw, on_block=self._on_anti_bot_block, on_recovered=self._on_anti_bot_recovered,
+                              should_abort=lambda: not self.running, on_http_error=self._log_http_error,
+                              proxy=self.proxy, impersonate="chrome131")
+
+    def _cup_loop(self):
+        # shortcut: the watchdog only sees the main loop; a fight is bounded by its own deadline and 10 s requests
+        while self.running and self._cup_window():
+            due = max(getattr(self, '_cup_next_check_at', 0), getattr(self, '_cup_retry_at', 0),
+                      self._anti_bot_paused_until)
+            if time.time() < due:
+                time.sleep(min(30, max(1, due - time.time())))
+                continue
+            failed = False
+            session = self._tls.session = self._cup_session()
+            try:
+                self.run_evening_cup()
+            except Exception as e:
+                failed = True
+                self.log(f"⚠️ Кубок: ошибка: {e}")
+            finally:
+                self._tls.session = None
+                try:
+                    session.close()
+                except Exception:
+                    pass
+            self._cup_fail_streak = self._cup_fail_streak + 1 if failed else 0
+            # a failing cup page must not be hammered every second (that earns a 429)
+            time.sleep(30 if failed else 1)
+
     def run_daemon(self):
         """Smart event-driven scheduler daemon. Runs 24/7, sleeping until the earliest event."""
         if getattr(self, "_stop_requested", False):
             return  # Stop came before this thread started
         self.running = True
-        self._cup_fight_live = bool(DataManager.load_json(os.path.join(BASE_DIR, 'manual_arena_state.json')).get('active_fight'))
         self._touch_heartbeat()
         self._start_watchdog()
         self.log("🚀 MangaBuff Miner — Запуск автономного Smart Daemon (24/7)")
@@ -4545,37 +4605,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                     self.ensure_site_access()
                 self._keep_logged_in()
 
-                # 0. Login streak («Дней подряд») + monthly calendar reward
-                # 0. Evening Cup (19:00 - 22:00 MSK only)
-                cup_busy = [False]
-                cup_now_h = self._msk_now().hour
-                if not (19 <= cup_now_h < 22 and DataManager.get_setting('arena_cup_enabled', True)):
-                    self._cup_fight_live = False
-                if 19 <= cup_now_h < 22 and DataManager.get_setting('arena_cup_enabled', True):
-                    cup_failed = [False]
-
-                    def _mod_cup():
-                        try:
-                            cup_busy[0] = self.run_evening_cup()
-                        except Exception:
-                            cup_failed[0] = True
-                            raise
-                        finally:
-                            cup_busy[0] = cup_busy[0] or bool(DataManager.load_json(os.path.join(BASE_DIR, 'manual_arena_state.json')).get('active_fight'))
-                    # 15 min: a fight in progress is played to the end past the 3-minute cup budget
-                    self._run_module('evening_cup', _mod_cup, 15 * 60)
-                    self._cup_fight_live = bool(cup_busy[0])
-                    self._cup_fail_streak = getattr(self, '_cup_fail_streak', 0) + 1 if cup_failed[0] else 0
-                    if self._cup_fail_streak >= 3 and not self._validate_session_with_server():
-                        self.log("🔑 Кубок: сессия слетела — вхожу заново")
-                        self.login_and_steal_keys()
-                    if cup_busy[0]:
-                        # A failing cup page must not be hammered every second (that earns a 429)
-                        wait = 30 if cup_failed[0] else min(30, max(1, getattr(self, '_cup_next_check_at', 0) - time.time()))
-                        self._persist_panel_state(next_action="Вечерний кубок", next_wait_sec=wait)
-                        self._sleep_alive(wait)
-                        continue
-
+                # 0. Evening Cup (19:00 - 22:00 MSK only), in its own thread
+                self._start_cup_thread()
+                if self._cup_fail_streak >= 3 and not self._validate_session_with_server():
+                    self.log("🔑 Кубок: сессия слетела — вхожу заново")  # here: only the main thread logs in
+                    self.login_and_steal_keys()
 
 
                 def _mod_daily():
@@ -4606,7 +4640,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
                 # Arena module (checks battles and weekly seasonal chests)
                 arena_now = time.time()
-                if arena_now >= getattr(self, '_arena_next_check_at', 0):
+                if arena_now >= getattr(self, '_arena_next_check_at', 0) and not self._cup_running():  # the cup's deck
                     self._arena_next_check_at = arena_now + 30 * 60
                     self._run_module('arena', self.run_arena_cycle, ARENA_MODULE_SECONDS)
 
@@ -4727,8 +4761,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 if DataManager.get_setting('arena_cup_enabled',True):
                     cup_now=self._msk_now()
                     if 19<=cup_now.hour<22:
-                        cup_at=max(getattr(self,'_cup_next_check_at',0),getattr(self,'_cup_retry_at',0))
-                        candidates.append(('Вечерний кубок',max(1,cup_at-time.time())))
+                        if not self._cup_running():  # its thread plays on its own; wake only to restart it
+                            candidates.append(('Вечерний кубок',60))
                     else:
                         cup_open=cup_now.replace(hour=19,minute=0,second=0,microsecond=0)
                         if cup_open<=cup_now:cup_open+=timedelta(days=1)

@@ -95,14 +95,36 @@ class DryReadingTests(unittest.TestCase):
 
 
 class RecheckTests(unittest.TestCase):
-    def test_manual_runs_wait_for_a_live_cup_fight(self):
-        import collections
+    def test_cup_thread_has_its_own_session_and_ignores_module_aborts(self):
+        import threading
         b = bot()
-        b._manual_queue = collections.deque(["reading"])
-        b.running, b._cup_fight_live = True, True
-        b.run_manual_module = Mock()
-        b._drain_manual_queue()
-        b.run_manual_module.assert_not_called()
+        main = b.session
+        b.running = True
+        b._module_abort = threading.Event()
+        b._module_abort.set()  # a module in the main loop is being cut
+        b._msk_now = lambda: __import__("datetime").datetime(2026, 12, 17, 20, 0)
+        b._anti_bot_paused_until = 0.0
+        cup_session = Mock()
+        b._cup_session = lambda: cup_session
+        seen = []
+
+        def cup():
+            seen.append((b.session is cup_session, b._module_cancelled()))
+            b.running = False
+        b.run_evening_cup = cup
+        with patch("engine.DataManager.get_setting", return_value=True), patch("engine.time.sleep"):
+            b._start_cup_thread()
+            b._cup_thread.join(5)
+        self.assertEqual(seen, [(True, False)])
+        self.assertIs(b.session, main)          # other threads keep the bot's session
+        self.assertTrue(b._module_cancelled())  # and the main loop's abort still works there
+        cup_session.close.assert_called_once()
+
+    def test_manual_runs_go_during_the_cup_but_not_the_deck(self):
+        b = bot()
+        b._cup_running = lambda: True
+        self.assertIn("идёт кубок", b._manual_step("arena"))
+        self.assertIn("идёт кубок", b._manual_step("seals"))
 
     def test_nothing_runs_after_stop(self):
         import threading
