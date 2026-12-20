@@ -1311,6 +1311,7 @@ def choose_action(state, side, taunt_ids=(), hit_history=None, allow_secret=True
 class ManualArenaController:
     def __init__(self, bot, state_path=None, clock=time.monotonic, sleep=time.sleep):
         self.bot, self.clock, self.sleep = bot, clock, sleep
+        self.thought_turn = None
         self.path = Path(state_path) if state_path else None
         self.pending = None
         self.registration = None
@@ -1400,6 +1401,16 @@ class ManualArenaController:
 
     def remaining(self):
         return float((self.state or {}).get('turn_deadline_at', 0)) - self.stamp - max(0, self.clock() - self.received)
+
+    def think(self):
+        """A reply under a second gave the bot away to an opponent on 2026-12-18: pause like a person, but only out of
+        the turn's spare time, since a slow site (19 s POSTs seen) must never cost the turn."""
+        turn = (self.fight_id, (self.state or {}).get('turn'))
+        pause = random.triangular(2, 6, 3.5) if turn != self.thought_turn else random.uniform(1, 3)
+        self.thought_turn = turn
+        pause = min(pause, self.remaining() - 12)
+        if pause > 0:
+            self.sleep(pause)
 
     def post(self, url, payload, token):
         response = post_once(self.bot.session, safe_url(url), data=dict(payload, _token=token), timeout=10)
@@ -1584,6 +1595,7 @@ class ManualArenaController:
                                        allow_secret=not self.secret_disabled)
                 if action:
                     kind, payload = action
+                    self.think()
                     self.decisions.append({'state': self.state, 'kind': kind, 'payload': payload, 'policy_version': 'cup-tactics-v2'})
                     self.pending = {'fight_id': self.fight_id, 'revision': revision, 'kind': kind, 'payload': payload}
                     self.save()

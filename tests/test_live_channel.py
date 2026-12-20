@@ -202,3 +202,29 @@ class CupFightLoopTests(unittest.TestCase):
         self.assertEqual(result, "finished")             # played past end=1 instead of leaving mid-fight
         self.assertEqual(posts, [1, 3])                   # the second move answered the channel's state
         self.assertEqual(sum(u.endswith("/state") for u in gets), 1)  # one state request: the first read
+
+
+class CupThinkPauseTests(unittest.TestCase):
+    def controller(self, deadline_left):
+        import arena
+        now = [0.0]
+        c = arena.ManualArenaController(Mock(), clock=lambda: now[0], sleep=lambda s: (self.slept.append(s), now.__setitem__(0, now[0] + s)))
+        c.fight_id = "55"
+        c.state = {"turn": 1, "turn_deadline_at": 1000 + deadline_left}
+        c.stamp, c.received = 1000.0, 0.0
+        return c
+
+    def test_pause_is_human_and_never_eats_the_reserve(self):
+        self.slept = []
+        c = self.controller(25)
+        c.think()
+        self.assertTrue(2 <= self.slept[0] <= 6)
+        c.think()                                  # second action of the same turn: shorter
+        self.assertTrue(1 <= self.slept[1] <= 3)
+        self.assertGreaterEqual(c.remaining(), 12 - 1e-9)
+        self.slept = []
+        self.controller(13).think()                # slow site: 13 s left -> at most 1 s
+        self.assertTrue(all(s <= 1 for s in self.slept))
+        self.slept = []
+        self.controller(10).think()                # under the reserve: answer at once
+        self.assertEqual(self.slept, [])
