@@ -630,6 +630,14 @@ class TelegramNotifier:
     def notify_ddos_stuck(self, reason, minutes_down):
         """Loud alert: DDoS-Guard is blocking the bot and auto-recovery failed."""
         mins = max(1, int(minutes_down))
+        if reason == "ddos_guard_geo":
+            # No check to pass here: the site refuses the proxy's country (Germany and the US, 2026-12-21)
+            self.send_message(
+                "🛑 <b>MangaBuff блокирует IP прокси по стране</b>\n\n"
+                f"Сайт не пускает бота уже ~{mins} мин (geoblocked). Проверка «не бот» тут не поможет: "
+                "нужен прокси другой страны (Польша работает, Германия и США — нет). Цикл на паузе.",
+                force_sound=True)
+            return
         msg = (
             "🛑 <b>MangaBuff встал на проверке DDoS-Guard</b>\n\n"
             f"Сайт не пускает бота уже ~{mins} мин ({reason}). "

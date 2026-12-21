@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from bs4 import BeautifulSoup
 from data_management import DataManager
+from http_session import is_anti_bot_page
 
 
 def _msk_today():
@@ -83,6 +84,10 @@ class ClubAutomationMixin:
 
         try:
             r = self.session.get(boost_url, timeout=15)
+            if r.status_code == 403 and is_anti_bot_page(r) == "ddos_guard_geo":
+                # The whole site refuses the proxy (2026-12-21): not this page; the block handler alerts
+                self.log(f"⚠️ Страница вкладов клуба ({slug}): сайт не пускает IP прокси (geoblocked) — повторю позже")
+                return
             if r.status_code == 403:
                 # The site's anti-bot wall on this page (since 2026-10-29): retrying all day only adds checks
                 DataManager.set_setting("club_blocked_date", today)

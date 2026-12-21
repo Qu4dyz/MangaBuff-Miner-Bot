@@ -433,6 +433,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 # Homepage OK must clear stale 429/challenge flags (they used to stick for days).
                 if self._anti_bot_down_since or self._anti_bot_fail_streak:
                     self._clear_anti_bot_state(silent_log=True, reason="probe_ok")
+                self._site_unreachable(None)
                 return True
             # Force an explicit refresh even if GuardedSession already tried
             if try_refresh_ddos_guard(self.session._s if isinstance(self.session, GuardedSession) else self.session):
@@ -445,7 +446,31 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             return False
         except Exception as e:
             self.log(f"⚠️ ensure_site_access: {e}")
+            self._site_unreachable(e)
             return False
+
+    def _site_unreachable(self, error):
+        """A dead proxy never shows an anti-bot page, only timeouts: on 2026-12-21 it was down 10 h
+        and Telegram heard nothing. Alert after 30 min without a reply, again every 3 h, and on recovery."""
+        now = time.time()
+        if error is None:
+            self._site_first_fail_at = 0
+            if getattr(self, "_site_down_alerted", False):
+                self._site_down_alerted = False
+                self.notifier.notify_alert("MangaBuff снова отвечает", "Связь с сайтом вернулась, бот продолжает работу.", icon="✅")
+            return
+        if not getattr(self, "_site_first_fail_at", 0):
+            self._site_first_fail_at = now
+        since = float(getattr(self.session, "last_ok_at", 0) or 0) or self._site_first_fail_at
+        if now - since < 30 * 60 or now - getattr(self, "_site_down_alert_at", 0) < 3 * 3600:
+            return
+        self._site_down_alert_at = now
+        self._site_down_alerted = True
+        self.notifier.notify_alert(
+            "Сайт не отвечает",
+            f"Ответа от mangabuff.ru нет уже ~{int((now - since) // 60)} мин: {mask_secrets(str(error))[:120]}\n"
+            "Скорее всего лёг прокси. Бот ждёт и проверяет сам; если не оживёт — нужен другой прокси в .env.",
+            icon="🛑")
 
     def validate_session(self):
         data = DataManager.load_session()
@@ -4833,17 +4858,19 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                     cards_str=cards_cnt_str,
                 )
 
-                self.notifier.notify_cycle_heartbeat(
-                    energy=energy,
-                    balance=ore_bal,
-                    ads_count=ads_cnt,
-                    cards_count=cards_cnt_str,
-                    tower_str=tower_str,
-                    next_action=next_name,
-                    next_wait_min=max(1, sleep_sec // 60),
-                    diamonds=dia_bal,
-                    chapters_str=chapters_str
-                )
+                # No reply from the site for 30 min: the numbers are stale or empty (2026-12-21), the outage alert says why
+                if time.time() - float(getattr(self.session, "last_ok_at", 0) or 0) < 30 * 60:
+                    self.notifier.notify_cycle_heartbeat(
+                        energy=energy,
+                        balance=ore_bal,
+                        ads_count=ads_cnt,
+                        cards_count=cards_cnt_str,
+                        tower_str=tower_str,
+                        next_action=next_name,
+                        next_wait_min=max(1, sleep_sec // 60),
+                        diamonds=dia_bal,
+                        chapters_str=chapters_str
+                    )
 
                 # Non-blocking sleep: checks self.running every 1 sec.
                 # Trades every 12 min (was 6) — fewer hits, fewer DDoS-Guard checks.

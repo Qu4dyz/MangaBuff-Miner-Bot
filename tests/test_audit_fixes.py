@@ -737,3 +737,45 @@ class HttpErrorLogTests(unittest.TestCase):
         g.min_request_interval = g.max_request_jitter = 0
         g.get("https://mangabuff.ru/newyear")
         self.assertEqual(seen, [])
+
+
+class ProxyOutageTests(unittest.TestCase):
+    """2026-12-21: a dead proxy (10 h of timeouts) and then a geo-blocked one."""
+
+    def test_geo_blocked_site_is_not_a_closed_club_page(self):
+        settings = {}
+        b = bot()
+        b.get_club_slug = Mock(return_value="klub")
+        b.session.get.return_value = SimpleNamespace(
+            status_code=403, headers={"content-type": "text/html"}, content=b"<html>",
+            text="<html><title>DDoS-Guard</title>geoblocked</html>")
+        with patch("club.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
+                patch("club.DataManager.set_setting", side_effect=settings.__setitem__):
+            b.run_club_cycle()
+        self.assertNotIn("club_blocked_date", settings)
+        b.notifier.notify_alert.assert_not_called()
+
+    def test_silent_site_alerts_once_then_on_recovery(self):
+        import time
+        b = bot()
+        b.session.last_ok_at = time.time() - 3600
+        b._site_unreachable(TimeoutError("Connection timed out after 20002 milliseconds"))
+        b._site_unreachable(TimeoutError("again"))
+        self.assertEqual(b.notifier.notify_alert.call_count, 1)
+        self.assertIn("~60 мин", b.notifier.notify_alert.call_args[0][1])
+        b._site_unreachable(None)
+        self.assertEqual(b.notifier.notify_alert.call_count, 2)
+
+    def test_short_blip_is_not_reported(self):
+        import time
+        b = bot()
+        b.session.last_ok_at = time.time() - 60
+        b._site_unreachable(TimeoutError("x"))
+        b._site_unreachable(None)
+        b.notifier.notify_alert.assert_not_called()
+
+    def test_geo_block_alert_asks_for_another_country(self):
+        n = object.__new__(TelegramNotifier)
+        n.send_message = Mock()
+        n.notify_ddos_stuck("ddos_guard_geo", 12)
+        self.assertIn("другой страны", n.send_message.call_args[0][0])
