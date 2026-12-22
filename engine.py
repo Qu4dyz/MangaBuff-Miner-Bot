@@ -5,7 +5,7 @@ from config import CONFIG, TARGET_RARITIES, BASE_DIR
 import re
 import json
 import uuid
-from html import unescape
+from html import escape, unescape
 from urllib.parse import urljoin, urlsplit
 from profile_theme import skin_classes, skin_variables, stylesheet_urls, theme_from_variables
 from diagnostics import mask_secrets, reading_response_details
@@ -466,10 +466,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             return
         self._site_down_alert_at = now
         self._site_down_alerted = True
+        hint = ("Похоже, не отвечает прокси. Бот ждёт и проверяет сам; если не оживёт, поставь другой прокси."
+                if getattr(self, "proxy", None) else
+                "Проверь интернет на этом компьютере и открывается ли сайт в браузере. Бот ждёт и проверяет сам.")
         self.notifier.notify_alert(
             "Сайт не отвечает",
-            f"Ответа от mangabuff.ru нет уже ~{int((now - since) // 60)} мин: {mask_secrets(str(error))[:120]}\n"
-            "Скорее всего лёг прокси. Бот ждёт и проверяет сам; если не оживёт — нужен другой прокси в .env.",
+            f"Ответа от mangabuff.ru нет уже ~{int((now - since) // 60)} мин: {escape(mask_secrets(str(error))[:120])}\n{hint}",
             icon="🛑")
 
     def validate_session(self):

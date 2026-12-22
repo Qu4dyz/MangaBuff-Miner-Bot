@@ -759,10 +759,12 @@ class ProxyOutageTests(unittest.TestCase):
         import time
         b = bot()
         b.session.last_ok_at = time.time() - 3600
-        b._site_unreachable(TimeoutError("Connection timed out after 20002 milliseconds"))
+        b._site_unreachable(TimeoutError("<Connection> timed out"))
         b._site_unreachable(TimeoutError("again"))
         self.assertEqual(b.notifier.notify_alert.call_count, 1)
         self.assertIn("~60 мин", b.notifier.notify_alert.call_args[0][1])
+        self.assertIn("интернет", b.notifier.notify_alert.call_args[0][1])  # no proxy set: do not blame one
+        self.assertIn("&lt;Connection&gt;", b.notifier.notify_alert.call_args[0][1])  # Telegram refuses raw HTML
         b._site_unreachable(None)
         self.assertEqual(b.notifier.notify_alert.call_count, 2)
 

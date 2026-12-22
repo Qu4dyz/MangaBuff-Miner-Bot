@@ -631,11 +631,12 @@ class TelegramNotifier:
         """Loud alert: DDoS-Guard is blocking the bot and auto-recovery failed."""
         mins = max(1, int(minutes_down))
         if reason == "ddos_guard_geo":
-            # No check to pass here: the site refuses the proxy's country (Germany and the US, 2026-12-21)
+            # No check to pass here: the site refuses the IP's country (Germany and the US, 2026-12-21)
             self.send_message(
-                "🛑 <b>MangaBuff блокирует IP прокси по стране</b>\n\n"
+                "🛑 <b>MangaBuff не пускает бота по стране IP</b>\n\n"
                 f"Сайт не пускает бота уже ~{mins} мин (geoblocked). Проверка «не бот» тут не поможет: "
-                "нужен прокси другой страны (Польша работает, Германия и США — нет). Цикл на паузе.",
+                "нужен прокси другой страны (в декабре 2026 Польша работала, Германия и США — нет). "
+                "Если включён VPN, попробуй его выключить. Бот на паузе и проверяет сам.",
                 force_sound=True)
             return
         msg = (

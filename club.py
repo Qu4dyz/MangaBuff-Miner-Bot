@@ -86,7 +86,7 @@ class ClubAutomationMixin:
             r = self.session.get(boost_url, timeout=15)
             if r.status_code == 403 and is_anti_bot_page(r) == "ddos_guard_geo":
                 # The whole site refuses the proxy (2026-12-21): not this page; the block handler alerts
-                self.log(f"⚠️ Страница вкладов клуба ({slug}): сайт не пускает IP прокси (geoblocked) — повторю позже")
+                self.log(f"⚠️ Страница вкладов клуба ({slug}): сайт не пускает наш IP по стране (geoblocked) — повторю позже")
                 return
             if r.status_code == 403:
                 # The site's anti-bot wall on this page (since 2026-10-29): retrying all day only adds checks
