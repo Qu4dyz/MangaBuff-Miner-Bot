@@ -28,6 +28,7 @@ from buffy.humanize import MODULES as MODULE_TITLES, humanize
 from data_management import DataManager
 from diagnostics import mask_secrets
 from buffy.diagnostics import save_report
+from seasonal import event_enabled, is_winter
 from utils import normalize_proxy_url
 
 MSK = timezone(timedelta(hours=3))
@@ -49,6 +50,7 @@ SETTINGS = {
     "login_streak_restore": False,  # spends 70 diamonds per missed day
     "comments_enabled": False,  # the site rules call "thanks" comments spam (1-7 day ban)
     "seasonal_watch_enabled": True,
+    "newyear_event_enabled": False,  # plays the New Year event's free games on the account
     # telegram
     "tg_enabled": False,
     "tg_token": "",
@@ -950,10 +952,10 @@ class BuffyApi:
 def _halloween_state(today):
     """Candy balance (from the event page) and today's reading drops, or None outside the event."""
     info = DataManager.get_setting("halloween_event_info")
-    if not info or not DataManager.get_setting("halloween_event_enabled", False):  # event over: no stale tiles
+    if not info or not event_enabled():  # event over: no stale tiles
         return None
     day = DataManager.get_setting("halloween_candy_day") or {}
-    return {"balance": info.get("balance"), "reading_today": day.get("n", 0) if day.get("date") == today else 0,
+    return {"balance": info.get("balance"), "winter": is_winter(), "reading_today": day.get("n", 0) if day.get("date") == today else 0,
             "temperature": info.get("temperature"),
             "heat_taken": DataManager.get_setting("halloween_heat_claimed_day") == today}
 

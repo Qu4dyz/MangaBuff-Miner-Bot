@@ -36,7 +36,8 @@ import time
 from tg_notifier import MONTHS, get_notifier
 from arena import ArenaAutomationMixin, replay_from_html, save_observation
 from club import ClubAutomationMixin
-from seasonal import HalloweenEventMixin, SeasonalWatchMixin, SiteWatchMixin
+from newyear import NewYearEventMixin
+from seasonal import HalloweenEventMixin, SeasonalWatchMixin, SiteWatchMixin, event_enabled
 
 
 ARENA_TIERS = [
@@ -134,7 +135,7 @@ class ManualFailed(str):
     """A manual-run summary that reports a failure (shown as an error, not a green tick)."""
 
 
-class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin):
+class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin, NewYearEventMixin):
     _live_channel = None  # class defaults too: helpers and tests build the bot without __init__
     _trade_lock = threading.RLock()
     _live_cup_cond = threading.Condition()
@@ -2278,9 +2279,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             return False
 
     def _event_candies_wanted(self):
-        """Keep reading for Halloween candies until today's drops are in, while the event page is live."""
+        """Keep reading for event candies until today's drops are in, while the event page is live."""
         info = DataManager.get_setting("halloween_event_info")
-        if not info or not DataManager.get_setting("halloween_event_enabled", False)                 or not DataManager.get_setting("reading_enabled", True):
+        if not info or not event_enabled()                 or not DataManager.get_setting("reading_enabled", True):
             return False
         day = event_candy_day(self._msk_now().date())
         # 6 reads in a row without a drop: the site gives none now, don't read for nothing
@@ -2512,20 +2513,22 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         return item
 
     def _take_event_drop(self, drop, headers):
-        """Event candy/bag that a read chapter dropped: the site page sends its token to /halloween/takeCandy."""
+        """Event candy/bag that a read chapter dropped: the site page sends its token to the event's pickup URL."""
+        winter = str(drop.get("type")).startswith("winter-")
+        big = drop.get("type") in ("pumpkin", "winter-gift")
         try:
-            r = self.session.post("https://mangabuff.ru/halloween/takeCandy?r=822",
+            r = self.session.post("https://mangabuff.ru" + ("/event/candy" if winter else "/halloween/takeCandy?r=822"),
                                   data={"token": drop["token"]}, headers=headers, timeout=10)
-            what = "мешок конфет" if drop.get("type") == "pumpkin" else "конфету"
+            what = ("подарок" if winter else "мешок конфет") if big else "конфету"
             if r.status_code == 200:
                 day = event_candy_day(self._msk_now().date())
                 day["n"] += 1
                 DataManager.set_setting("halloween_candy_day", day)
                 info = DataManager.get_setting("halloween_event_info") or {}
                 if info.get("balance") is not None:  # the page is re-read every 30 min; keep the count live meanwhile
-                    info["balance"] += 3 if drop.get("type") == "pumpkin" else 1
+                    info["balance"] += 3 if big else 1
                     DataManager.set_setting("halloween_event_info", info)
-                self.notifier.tally(candies=3 if drop.get("type") == "pumpkin" else 1)
+                self.notifier.tally(candies=3 if big else 1)
                 self.log(f"🍬 Ивент: подобрал {what} за чтение ({day['n']}/{EVENT_CANDY_DROPS} за сегодня)")
             else:
                 self.log(f"⚠️ Ивент: не удалось подобрать {what} (HTTP {r.status_code})")
@@ -4763,9 +4766,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 # Owner-only watcher for new site features; off unless enabled in settings
                 if self.running and DataManager.get_setting("site_watch_enabled", False):
                     self._run_module("site_watch", self.run_site_watch, 3 * 60)
-                if (self.running and DataManager.get_setting("halloween_event_enabled", False)
+                if (self.running and event_enabled()
                         and time.time() - getattr(self, "_halloween_event_at", 0) >= 30 * 60):
                     self._halloween_event_at = time.time()
+                    if DataManager.get_setting("newyear_event_enabled", False):
+                        self._run_module("newyear_prologue", self.run_newyear_prologue, 25 * 60)
+                        self._run_module("newyear_fair", self.run_newyear_fair, 25 * 60)
                     self._run_module("halloween_event", self.run_halloween_event, 2 * 60)
                 if self.running and DataManager.get_setting("halloween_watch_enabled", False):
                     self._run_module("halloween_watch", self.run_halloween_watch, 2 * 60)

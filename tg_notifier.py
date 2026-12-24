@@ -8,6 +8,7 @@ import time
 import requests
 from dotenv import load_dotenv
 from data_management import DataManager
+from seasonal import event_enabled, is_winter
 
 load_dotenv()
 
@@ -71,7 +72,7 @@ def daily_summary(day, prev=None):
     if fights:
         lines.append(" · ".join(fights))
     extra = [("⛏️ руда +", day.get("ore", 0)), ("🔮 кристаллы +", day.get("tower_crystals", 0)),
-             ("🔮 эссенция +", day.get("essence", 0)), ("🎃 конфеты +", day.get("candies", 0))]
+             ("🔮 эссенция +", day.get("essence", 0)), ("🍬 конфеты +", day.get("candies", 0))]
     extra = [f"{label}{n:,}" for label, n in extra if n]
     if extra:
         lines.append(" · ".join(extra))
@@ -699,10 +700,10 @@ class TelegramNotifier:
         msg = "📊 <b>Сводка</b>\n" + " · ".join(top) + "\nСегодня: " + " · ".join(today)
         msg += f"\n🏰 Башня: {tower_str}"
         hw = DataManager.get_setting("halloween_event_info")
-        if hw and hw.get("balance") is not None and DataManager.get_setting("halloween_event_enabled", False):
+        if hw and hw.get("balance") is not None and event_enabled():
             candy = DataManager.get_setting("halloween_candy_day") or {}
-            msg += (f"\n🎃 Конфеты: {hw['balance']} · за чтение {candy.get('n', 0)}/35"
-                    f" · котёл {hw.get('temperature') or 0}°")
+            msg += (f"\n🍬 Конфеты: {hw['balance']} · за чтение {candy.get('n', 0)}/35"
+                    f" · {'очаг' if is_winter() else 'котёл'} {hw.get('temperature') or 0}°")
         msg += f"\nДальше: <b>{next_action}</b> через ~{next_wait_min} мин"
         self.send_message(msg, silent=True)
 

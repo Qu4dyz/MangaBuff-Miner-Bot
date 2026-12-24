@@ -17,11 +17,12 @@ SEASONAL_PROBE_PATHS: Tuple[Tuple[str, str], ...] = (
     ("/event", "Ивент — главная"),
     ("/event/boost", "Ивент — boost"),
     ("/event/pack", "Ивент — праздничные активности"),
-    # New Year: the site's code already has the fair and the gift feed (room /newyear/gifts), seen 2026-12-15
-    ("/newyear", "Новый год — главная"),
     ("/newyear/gifts", "Новый год — подарки"),
-    ("/newyear/fair", "Новый год — ярмарка"),
-    ("/newyear/pack", "Новый год — паки"),
+    ("/new-years-start", "Новый год — пролог"),
+    ("/new-year/fair", "Новый год — ярмарка"),
+    ("/advent", "Новый год — адвент-календарь"),
+    ("/secret-santa", "Новый год — Тайный Санта"),
+    ("/new-year/show", "Новый год — праздничное шоу"),
 )
 
 SETTING_ALERTED = "seasonal_alerted_paths"
@@ -30,6 +31,16 @@ SETTING_LAST_CHECK = "seasonal_last_check_at"
 DEFAULT_CHECK_INTERVAL_SEC = 60 * 60  # once per hour
 # After the season ends (all probes dead), allow a fresh alert next year.
 RESET_AFTER_OFFLINE_SEC = 14 * 24 * 60 * 60
+
+
+def event_enabled() -> bool:
+    """/event/pack hosts both events: candies and the shared fire work the same way."""
+    return bool(DataManager.get_setting("halloween_event_enabled", False)
+                or DataManager.get_setting("newyear_event_enabled", False))
+
+
+def is_winter() -> bool:
+    return time.gmtime(time.time() + 3 * 3600).tm_mon in (12, 1)
 
 
 def is_live_html(status_code: int, body: str) -> bool:
@@ -259,7 +270,7 @@ def parse_event_pack(html: str) -> Dict:
     take = re.search(r'<button[^>]*js-summer-heat-take[^>]*>', html)
     return {
         "balance": num(r'js-event-balance">\s*([\d\s]+)<'),
-        "today": num(r'Сегодня выпало</div>\s*<div class="event-page__stat-value">\s*([\d\s]+)<'),
+        "today": num(r'Сегодня выпало</\w+>\s*<\w+ class="event-page__stat-value">\s*([\d\s]+)<'),
         "temperature": num(r'js-summer-heat-temp">\s*(\d+)°'),
         "can_take": bool(take) and "disabled" not in take.group(0),
     }
@@ -291,14 +302,14 @@ def sync_candy_day(info: Dict) -> None:
 
 
 class HalloweenEventMixin:
-    """Free Halloween rewards that need no choice: the cauldron treat. Spending candies stays manual."""
+    """Free /event/pack rewards that need no choice (Halloween, New Year): the shared fire's treat. Spending candies stays manual."""
 
     EVENT_PACK_URL = "https://mangabuff.ru/event/pack"
 
     def refresh_halloween_info(self) -> None:
         """Candy balance and cauldron heat for the app right at start: run_halloween_event comes
         at the end of a long cycle, so the cards stayed empty for up to an hour. Reads only."""
-        if not DataManager.get_setting("halloween_event_enabled", False):
+        if not event_enabled():
             return
         try:
             res = self.session.get(self.EVENT_PACK_URL, timeout=15)
@@ -312,16 +323,19 @@ class HalloweenEventMixin:
 
     def run_halloween_event(self) -> Dict:
         res = self.session.get(self.EVENT_PACK_URL, timeout=15)
+        if res.status_code == 404:  # event over: no stale tiles, no reading for candies
+            DataManager.set_setting("halloween_event_info", None)
         if res.status_code != 200:
             return {}
         info = parse_event_pack(res.text)
+        fire = "Общий очаг" if is_winter() else "Котёл кошмаров"
         sync_candy_day(info)
         if info["can_take"]:
             m = re.search(r'<meta name="csrf-token" content="([^"]+)"', res.text)
             r = self.session.post("https://mangabuff.ru/event/heat/claim", data={"_token": m.group(1) if m else ""},
                                   timeout=15, headers={"X-Requested-With": "XMLHttpRequest", "Referer": self.EVENT_PACK_URL})
             info["claimed"] = r.status_code == 200
-            self.log("🍬 Котёл кошмаров: " + ("забрал 5 конфет" if info["claimed"] else f"не получилось забрать (HTTP {r.status_code})"))
+            self.log(f"🍬 {fire}: " + ("забрал 5 конфет" if info["claimed"] else f"не получилось забрать (HTTP {r.status_code})"))
             if info["claimed"]:
                 info["balance"] = _balance_after(r, info.get("balance"), 5)
         today = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 3 * 3600))  # MSK day: the cauldron resets at midnight
@@ -332,10 +346,10 @@ class HalloweenEventMixin:
               and DataManager.get_setting("halloween_heat_locked_alert_day") != today):
             # The site may want a burned card before it lets you take the treat: ask once a day, never burn
             DataManager.set_setting("halloween_heat_locked_alert_day", today)
-            self.log("🔥 Котёл разогрет до 100°, но сайт не даёт забрать 5 🍬 — похоже, нужно сжечь карту")
-            self.notifier.notify_alert("котёл кошмаров", "Котёл разогрет до 100°, но сайт не даёт забрать 5 🍬. "
+            self.log(f"🔥 {fire}: уже 100°, но сайт не даёт забрать 5 🍬 — похоже, нужно сжечь карту")
+            self.notifier.notify_alert(fire.lower(), "Уже 100°, но сайт не даёт забрать 5 🍬. "
                                        "Похоже, сначала нужно сжечь карту. Бот ничего не сжигает — решай сам.\n"
-                                       "<a href=\"https://mangabuff.ru/event/pack\">Открыть котёл</a>")
+                                       "<a href=\"https://mangabuff.ru/event/pack\">Открыть ивент</a>")
         info["claimed_today"] = DataManager.get_setting("halloween_heat_claimed_day") == today
         reward = self._quest_reward_ready()
         if reward:

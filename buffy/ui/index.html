@@ -606,7 +606,7 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
             <div class="s" id="candy-s">Появятся после первого запуска бота</div>
           </div>
           <div class="card stat">
-            <div class="k"><span class="ic">🔥</span>Котёл кошмаров</div>
+            <div class="k"><span class="ic">🔥</span><span id="heat-k">Котёл кошмаров</span></div>
             <div class="v" id="heat-v">—</div>
             <div class="s" id="heat-s">При 100° бот сам заберёт 5 🍬</div>
           </div>
@@ -1043,6 +1043,9 @@ const MODULES = [
   { key: "comments_enabled", note: "⚠️ Правила сайта считают такие комментарии спамом: возможен бан от 1 до 7 дней", emoji: "💬", title: "Комментарии", stickers: true,
     text: "Пишет «спасибо» со стикером под прочитанными главами ради задания на 13 комментариев (+7 💎 за каждый). По умолчанию выключено.",
     more: "Под каждой главой — не больше одного комментария, под одним тайтлом — не больше 3 в день, между комментариями пауза 30–60 минут. Если Buffy читает один тайтл, комментарии идут и под главы других тайтлов из истории чтения, но никогда — под тайтлы из твоих закладок. Правила MangaBuff прямо называют «спасибо» и «спасибо за главу» спамом и наказывают баном от 1 до 7 дней. Включай, только если готов к этому риску." },
+  { key: "newyear_event_enabled", emoji: "🎄", title: "Новогодний ивент",
+    text: "Проходит пролог, играет на ярмарке до 20 конфет в день и собирает леденцы за чтение.",
+    more: "Buffy один раз проходит 12 заданий пролога, каждый день собирает гирлянды на ярмарке, пока не наберёт 20 конфет, дочитывает главы ради леденцов (до 35 в день) и забирает 5 конфет из общего очага при 100°. Играет в темпе человека. Паки, адвент-календарь, сжигание карт и Тайный Санта остаются за тобой: бот ничего не тратит." },
   { key: "tower_enabled", run: "tower", emoji: "🏰", title: "Башня Разлома",
     text: "Забирает награды экспедиций, снова отправляет отряд и качает штаб.",
     more: "Когда отряд возвращается из экспедиции, Buffy забирает награду (алмазы и кристаллы) и сразу отправляет его снова — в самую выгодную безопасную экспедицию с шансом успеха от 70%. Лишние кристаллы вкладывает в Штаб Башни. Один раз нужно выбрать отряд на сайте, дальше всё сам." },
@@ -1106,7 +1109,7 @@ function mockApi() {
     cover: "https://mangabuff.ru/img/covers/54.jpg", cover_video: "https://mangabuff.ru/img/covers/54.mp4" };
   let status = "stopped", seq = 0, logs = [], onboarded = false, manual = {}, settings = {
     battles_enabled: true, arena_cup_enabled: true, tower_enabled: true, reading_enabled: true,
-    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
+    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, newyear_event_enabled: false, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
     tg_enabled: false, tg_token: "", tg_chat_id: "", tg_night_mode: true, tg_silent_all: false,
     proxy: "", app_start_bot_on_launch: true, app_close_action: "ask", app_auto_update: true, autostart_windows: false,
   };
@@ -1638,6 +1641,10 @@ function renderState(st) {
   const hw = st.halloween, hwEl = $("#hw-candies");
   if (hwEl) hwEl.textContent = hw ? `🍬 ${hw.balance ?? 0} конфет · за чтение сегодня ${hw.reading_today}/35 · ` : "";
   for (const id of ["#hw-title", "#hw-grid"]) $(id).hidden = !hw;
+  if (hw) {
+    $("#hw-title").textContent = hw.winter ? "Новый год" : "Хэллоуин";
+    $("#heat-k").textContent = hw.winter ? "Общий очаг" : "Котёл кошмаров";
+  }
   $("#candy-v").textContent = hw && hw.balance != null ? fmt(hw.balance) : "—";
   $("#candy-s").textContent = hw ? `За чтение сегодня ${hw.reading_today} / 35` : "Появятся через пару секунд после запуска бота";
   $("#heat-v").textContent = hw && hw.temperature != null ? `${hw.temperature}°` : "—";
