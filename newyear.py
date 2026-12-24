@@ -131,7 +131,8 @@ def solve_memory(data):
 
 def solve_sorting(data):
     kind = "symbol" if data.get("rule_kind") == "symbol" else "color"
-    period = data["period_ms"] + 20  # the conveyor settles a toy a frame after its time is up
+    period = data.get("period_ms") or 0
+    period = (period if 800 <= period <= 5000 else 2400) + 20  # the site's own fallback; the conveyor settles a toy a frame after its time is up
     placements = [{"id": item["id"], "box": next(b["id"] for b in data["boxes"] if b[kind] == item[kind]),
                    "t": int(i * period + period * random.uniform(.3, .7))} for i, item in enumerate(data["items"])]
     duration = len(data["items"]) * period

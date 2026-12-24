@@ -102,7 +102,9 @@ class DataManager:
     ACCOUNT_KEYS = ("arena_no_deck", "arena_rank_tracker", "bonus_cards_dry", "bonus_cards_off_date",
                     "club_crystals_date", "club_none_date", "club_slug", "notified_trade_ids",
                     "tower_no_squad", "tower_squad", "tracked_active_trades", "visit_ping_day",
-                    "halloween_candy_day", "halloween_event_info", "halloween_watch_state", "account_profile")
+                    "halloween_candy_day", "halloween_event_info", "halloween_watch_state", "account_profile",
+                    "halloween_heat_claimed_day", "halloween_heat_locked_alert_day",
+                    "newyear_prologue_done", "newyear_fair_day")
     ACCOUNT_FILES = ("reading_state.json", "manual_arena_state.json", "jackpot_cards.json", "arena_management.json")
 
     @staticmethod

@@ -148,6 +148,55 @@ class EventPageTests(unittest.TestCase):
 
 
 class PrologueTests(unittest.TestCase):
+    PUZZLES = [
+        {"type": "memory", "data": {"deck": [{"symbol": s} for s in "abab"]}},
+        {"type": "sorting", "data": {"items": [{"id": 1, "color": "red"}], "boxes": [{"id": 9, "color": "red"}]}},
+        {"type": "rhythm", "data": {"notes": [{"id": 1, "at": 900}], "duration_ms": 2000}},
+        {"type": "match3", "data": {"board": newyear._fresh([5]), "rng_state": 5, "quotas": [3] * 5}},
+    ]
+
+    def play(self, accept=True):
+        server = {"done": 0, "started": False}
+        posts, settings = [], {}
+
+        def state():
+            n = server["done"]
+            return {"quest": {"started": server["started"], "completed": n == 4, "completed_checkpoints": n},
+                    "puzzle": {**self.PUZZLES[n], "stage": n + 1, "round": 1} if server["started"] and n < 4 else None}
+
+        def post(url, data=None, **kw):
+            body = json.loads(data)
+            posts.append((url.rsplit("/", 1)[1], body))
+            if url.endswith("/start"):
+                server["started"] = True
+            elif accept:
+                self.assertEqual(body["stage"], server["done"] + 1)
+                server["done"] += 1
+            return SimpleNamespace(status_code=200, json=lambda: {"state": state()})
+
+        b = NewYearEventMixin()
+        b.log, b._pause, b._alive, b.session = Mock(), Mock(), lambda: True, Mock()
+        b.session.get.side_effect = lambda *a, **k: SimpleNamespace(
+            status_code=200, text='<script type="application/json" data-new-year-state>' + json.dumps(state()) + "</script>")
+        b.session.post.side_effect = post
+        with patch("newyear.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
+                patch("newyear.DataManager.set_setting", side_effect=settings.__setitem__):
+            b.run_newyear_prologue()
+        return posts, settings
+
+    def test_new_account_plays_every_kind_of_round(self):
+        posts, settings = self.play()
+        self.assertEqual([p[0] for p in posts], ["start"] + ["answer"] * 4)
+        self.assertTrue(settings["newyear_prologue_done"])
+
+    def test_refused_round_is_not_repeated_at_once(self):
+        with self.assertRaises(ValueError):
+            self.play(accept=False)
+
+    def test_another_account_starts_from_scratch(self):
+        from data_management import DataManager
+        self.assertLessEqual({"newyear_prologue_done", "newyear_fair_day", "halloween_event_info"}, set(DataManager.ACCOUNT_KEYS))
+
     def test_finished_prologue_is_remembered(self):
         settings = {}
         state = {"quest": {"started": True, "completed": True, "completed_checkpoints": 12}, "puzzle": None}

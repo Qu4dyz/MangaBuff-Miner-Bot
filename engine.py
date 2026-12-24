@@ -4770,6 +4770,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         and time.time() - getattr(self, "_halloween_event_at", 0) >= 30 * 60):
                     self._halloween_event_at = time.time()
                     if DataManager.get_setting("newyear_event_enabled", False):
+                        self.refresh_halloween_info()  # numbers for the app: the first games take a quarter of an hour
                         self._run_module("newyear_prologue", self.run_newyear_prologue, 25 * 60)
                         self._run_module("newyear_fair", self.run_newyear_fair, 25 * 60)
                     self._run_module("halloween_event", self.run_halloween_event, 2 * 60)
