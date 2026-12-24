@@ -249,7 +249,7 @@ class NewYearEventMixin:
         day = DataManager.get_setting("newyear_fair_day") or {}
         if day.get("date") != today:
             day = {"date": today, "games": 0, "done": False}
-        if day["done"]:
+        if day["done"] and day.get("candies", 0) >= 20:
             return
         page, state = self._newyear_page("/new-year/fair", "data-fair-state")
         if not state:
@@ -260,6 +260,8 @@ class NewYearEventMixin:
             info = DataManager.get_setting("halloween_event_info")
             if info:
                 DataManager.set_setting("halloween_event_info", {**info, "balance": state["balance"]})
+            if day["done"]:
+                return  # out of attempts: only the count is refreshed, the user may be finishing the day by hand
             match = state.get("match") or {}
             if match.get("status") == "playing" and match.get("game") == "lights":
                 board = match["play"]["board"]

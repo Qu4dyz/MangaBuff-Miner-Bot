@@ -128,6 +128,15 @@ class FairTests(unittest.TestCase):
         self.play(server, {"newyear_fair_day": {"date": newyear.msk_day(), "games": newyear.FAIR_MATCHES_A_DAY, "done": False}})
         self.assertEqual(server.started, 0)
 
+    def test_count_follows_manual_play_after_the_bot_is_out_of_attempts(self):
+        server = FairServer(today=9)
+        settings = {"newyear_fair_day": {"date": newyear.msk_day(), "games": newyear.FAIR_MATCHES_A_DAY, "done": False}}
+        self.play(server, settings)
+        server.state["today"] = 13
+        server.state["match"] = {"game": "lights", "status": "playing", "token": "mine"}
+        self.play(server, settings)
+        self.assertEqual((settings["newyear_fair_day"]["candies"], server.posts), (13, []))  # and the user's game is untouched
+
     def test_users_own_game_is_left_alone(self):
         server = FairServer(match={"game": "race", "status": "playing", "token": "x"})
         self.play(server)

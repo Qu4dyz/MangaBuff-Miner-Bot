@@ -81,7 +81,13 @@ input, button, select { font: inherit; color: inherit; }
 .side-foot .who { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot .ver { font-size: 11px; color: var(--faint); margin-top: 2px; }
 /* Mini profile: cover strip on top, avatar on its edge, name below on a calm background */
-.side-foot { overflow: hidden; }
+.side-foot { overflow: hidden; flex: none; }
+@media (max-height: 640px) {  /* short window: every menu item and the account card still fit */
+  .sidebar { padding: 12px 14px; }
+  .brand { padding-bottom: 12px; }
+  .nav { gap: 0; margin-bottom: 8px; }
+  .nav button { padding: 8px 12px; }
+}
 .side-banner { position: relative; height: 52px; margin: -12px -12px 0; background: center / cover no-repeat; }
 .side-banner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .side-foot .acc { display: flex; align-items: center; gap: 10px; }
