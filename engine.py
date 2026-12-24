@@ -2515,6 +2515,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
     def _take_event_drop(self, drop, headers):
         """Event candy/bag that a read chapter dropped: the site page sends its token to the event's pickup URL."""
         winter = str(drop.get("type")).startswith("winter-")
+        if winter and not DataManager.get_setting("newyear_event_enabled", False):
+            return
         big = drop.get("type") in ("pumpkin", "winter-gift")
         try:
             r = self.session.post("https://mangabuff.ru" + ("/event/candy" if winter else "/halloween/takeCandy?r=822"),

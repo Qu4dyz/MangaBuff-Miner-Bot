@@ -93,10 +93,10 @@ class FairServer:
 
 
 class FairTests(unittest.TestCase):
-    def play(self, server, settings=None):
+    def play(self, server, settings=None, alive=lambda: True):
         settings = {} if settings is None else settings
         b = NewYearEventMixin()
-        b.log, b._pause, b._alive, b.session = Mock(), Mock(), lambda: True, server
+        b.log, b._pause, b._alive, b.session = Mock(), Mock(), alive, server
         with patch("newyear.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
                 patch("newyear.DataManager.set_setting", side_effect=settings.__setitem__):
             b.run_newyear_fair()
@@ -117,6 +117,11 @@ class FairTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.play(server)
         self.assertEqual(len(server.posts), 2)
+
+    def test_stop_during_the_pause_starts_no_game(self):
+        server, answers = FairServer(), iter([True, False])
+        settings, _ = self.play(server, alive=lambda: next(answers))
+        self.assertEqual((server.posts, settings["newyear_fair_day"]["games"]), ([], 0))
 
     def test_games_a_day_are_capped(self):
         server = FairServer()
@@ -142,6 +147,12 @@ class EventPageTests(unittest.TestCase):
                     "newyear_fair_day": {"date": "2026-12-23", "candies": 20, "done": True}}
         state = self.state(settings)
         self.assertEqual((state["balance"], state["reading_today"], state["fair_today"], state["fair_done"]), (34, 2, 0, False))
+
+    def test_used_up_attempts_are_not_a_full_day(self):
+        settings = {"newyear_event_enabled": True, "halloween_event_info": {"balance": 1},
+                    "newyear_fair_day": {"date": "2026-12-24", "candies": 9, "done": True}}
+        state = self.state(settings)
+        self.assertEqual((state["fair_done"], state["fair_stopped"]), (False, True))
 
     def test_switched_off_event_shows_no_old_numbers(self):
         self.assertEqual(self.state({"halloween_event_info": {"balance": 34}}), {"prologue_done": False})
@@ -224,14 +235,17 @@ class WinterPageTests(unittest.TestCase):
     def test_winter_gift_is_picked_up_at_the_new_address(self):
         import datetime as dt
         from test_audit_fixes import bot
-        settings = {"halloween_event_info": {"balance": 12}}
+        settings = {"halloween_event_info": {"balance": 12}, "newyear_event_enabled": True}
         b = bot()
         b._msk_now = lambda: dt.datetime(2026, 12, 24, 16)
         b.session.post.return_value = SimpleNamespace(status_code=200)
         with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
                 patch("engine.DataManager.set_setting", side_effect=settings.__setitem__):
             b._take_event_drop({"token": "abc", "type": "winter-gift"}, {})
+            settings["newyear_event_enabled"] = False
+            b._take_event_drop({"token": "abc", "type": "winter-candy"}, {})
         self.assertEqual(b.session.post.call_args.args[0], "https://mangabuff.ru/event/candy")
+        b.session.post.assert_called_once()  # switched off: the drop is left alone
         self.assertEqual(settings["halloween_event_info"]["balance"], 15)
 
 

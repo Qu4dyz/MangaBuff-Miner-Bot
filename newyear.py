@@ -282,7 +282,9 @@ class NewYearEventMixin:
                 DataManager.set_setting("newyear_fair_day", day)
                 self.log(f"🎪 Ярмарка: собрано {state['today']}/{state['limit']} конфет за сегодня, всего {state['balance']}")
                 return
+            self._pause(random.uniform(4, 10))
+            if not self._alive():
+                return
             day["games"] += 1
             DataManager.set_setting("newyear_fair_day", day)  # before the game: a crash must not loop over new ones
-            self._pause(random.uniform(4, 10))
             state = self._newyear_post("/new-year/fair/start", {"game": "lights", "mode": "solo", "key": uuid.uuid4().hex}, page)

@@ -1690,7 +1690,7 @@ function renderEvent(ev) {
     : ev.balance >= 20 ? `Хватает на паки: ${Math.floor(ev.balance / 20)}` : `До пака ещё ${20 - ev.balance}`;
   $("#ev-fair").innerHTML = `${num(ev.fair_today)}<small> / 20</small>`;
   $("#ev-fair-bar").style.width = pct(ev.fair_today || 0, 20) + "%";
-  $("#ev-fair-s").textContent = ev.fair_done ? "На сегодня всё ✅" : "Обновится в 00:00 МСК";
+  $("#ev-fair-s").textContent = ev.fair_done ? "На сегодня всё ✅" : ev.fair_stopped ? "Попытки бота на сегодня кончились, добрать можно на сайте" : "Обновится в 00:00 МСК";
   $("#ev-read").innerHTML = `${num(ev.reading_today)}<small> / 35</small>`;
   $("#ev-read-bar").style.width = pct(ev.reading_today || 0, 35) + "%";
   $("#ev-heat").textContent = ev.temperature == null ? "—" : `${ev.temperature}°`;

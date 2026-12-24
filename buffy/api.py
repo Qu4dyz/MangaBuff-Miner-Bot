@@ -960,7 +960,7 @@ def _event_state(today):
         state.update(balance=info.get("balance"), temperature=info.get("temperature"),
                      reading_today=reading.get("n", 0) if reading.get("date") == today else 0,
                      heat_taken=DataManager.get_setting("halloween_heat_claimed_day") == today,
-                     fair_today=fair.get("candies", 0), fair_done=bool(fair.get("done")))
+                     fair_today=fair.get("candies", 0), fair_done=fair.get("candies", 0) >= 20, fair_stopped=bool(fair.get("done")))
     return state
 
 
