@@ -28,7 +28,7 @@ from buffy.humanize import MODULES as MODULE_TITLES, humanize
 from data_management import DataManager
 from diagnostics import mask_secrets
 from buffy.diagnostics import save_report
-from seasonal import event_enabled, is_winter
+from seasonal import event_enabled
 from utils import normalize_proxy_url
 
 MSK = timezone(timedelta(hours=3))
@@ -815,7 +815,7 @@ class BuffyApi:
                 "diamonds_total": panel.get("diamonds_total"),
                 "updated_at": panel.get("updated_at"),
             },
-            "halloween": _halloween_state(today),
+            "event": _event_state(today),
             "setup": {"bonus_cards_off": DataManager.get_setting("bonus_cards_off_date") == today,
                       "arena_no_deck": bool(DataManager.get_setting("arena_no_deck")),
                       "tower_no_squad": bool(DataManager.get_setting("tower_no_squad"))},
@@ -949,15 +949,19 @@ class BuffyApi:
         return True
 
 
-def _halloween_state(today):
-    """Candy balance (from the event page) and today's reading drops, or None outside the event."""
-    info = DataManager.get_setting("halloween_event_info")
-    if not info or not event_enabled():  # event over: no stale tiles
-        return None
-    day = DataManager.get_setting("halloween_candy_day") or {}
-    return {"balance": info.get("balance"), "winter": is_winter(), "reading_today": day.get("n", 0) if day.get("date") == today else 0,
-            "temperature": info.get("temperature"),
-            "heat_taken": DataManager.get_setting("halloween_heat_claimed_day") == today}
+def _event_state(today):
+    """Candies and today's progress for the event page; empty before the first check of the event."""
+    info = DataManager.get_setting("halloween_event_info") if event_enabled() else None
+    reading = DataManager.get_setting("halloween_candy_day") or {}
+    fair = DataManager.get_setting("newyear_fair_day") or {}
+    fair = fair if fair.get("date") == today else {}
+    state = {"prologue_done": bool(DataManager.get_setting("newyear_prologue_done"))}
+    if info:
+        state.update(balance=info.get("balance"), temperature=info.get("temperature"),
+                     reading_today=reading.get("n", 0) if reading.get("date") == today else 0,
+                     heat_taken=DataManager.get_setting("halloween_heat_claimed_day") == today,
+                     fair_today=fair.get("candies", 0), fair_done=bool(fair.get("done")))
+    return state
 
 
 def _tg_error(description):

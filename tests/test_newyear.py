@@ -106,6 +106,7 @@ class FairTests(unittest.TestCase):
         server = FairServer()
         settings, b = self.play(server)
         self.assertEqual((server.started, server.state["today"], settings["newyear_fair_day"]["done"]), (5, 20, True))
+        self.assertEqual(settings["newyear_fair_day"]["candies"], 20)
         self.assertGreaterEqual(b._pause.call_count, 20)  # a pause before every game and every string
         self.play(server, settings)
         self.assertEqual(server.started, 5)
@@ -126,6 +127,24 @@ class FairTests(unittest.TestCase):
         server = FairServer(match={"game": "race", "status": "playing", "token": "x"})
         self.play(server)
         self.assertEqual(server.posts, [])
+
+
+class EventPageTests(unittest.TestCase):
+    def state(self, settings):
+        from buffy.api import _event_state
+        get = lambda k, d=None: settings.get(k, d)
+        with patch("buffy.api.DataManager.get_setting", side_effect=get), patch("seasonal.DataManager.get_setting", side_effect=get):
+            return _event_state("2026-12-24")
+
+    def test_page_shows_today_only(self):
+        settings = {"newyear_event_enabled": True, "halloween_event_info": {"balance": 34, "temperature": 9},
+                    "halloween_candy_day": {"date": "2026-12-24", "n": 2},
+                    "newyear_fair_day": {"date": "2026-12-23", "candies": 20, "done": True}}
+        state = self.state(settings)
+        self.assertEqual((state["balance"], state["reading_today"], state["fair_today"], state["fair_done"]), (34, 2, 0, False))
+
+    def test_switched_off_event_shows_no_old_numbers(self):
+        self.assertEqual(self.state({"halloween_event_info": {"balance": 34}}), {"prologue_done": False})
 
 
 class PrologueTests(unittest.TestCase):

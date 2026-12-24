@@ -254,6 +254,11 @@ class NewYearEventMixin:
         if not state:
             return
         while self._alive():
+            day["candies"] = state["today"]
+            DataManager.set_setting("newyear_fair_day", day)  # the app shows the progress and balance live
+            info = DataManager.get_setting("halloween_event_info")
+            if info:
+                DataManager.set_setting("halloween_event_info", {**info, "balance": state["balance"]})
             match = state.get("match") or {}
             if match.get("status") == "playing" and match.get("game") == "lights":
                 board = match["play"]["board"]

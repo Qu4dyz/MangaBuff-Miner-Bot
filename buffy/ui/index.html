@@ -511,6 +511,10 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>
         Пробуждение
       </button>
+      <button data-page="event" id="nav-event">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 5 6h-2.5l4 5H15l5 6H4l5-6H5.5l4-5H7l5-6Z"/><path d="M12 19v3"/></svg>
+        Новый год
+      </button>
       <button data-page="notify">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7Z"/></svg>
         Telegram
@@ -598,20 +602,6 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
           </div>
         </div>
 
-        <div class="section-title" id="hw-title">Хэллоуин</div>
-        <div class="grid stats" id="hw-grid">
-          <div class="card stat">
-            <div class="k"><span class="ic">🍬</span>Конфеты</div>
-            <div class="v" id="candy-v">—</div>
-            <div class="s" id="candy-s">Появятся после первого запуска бота</div>
-          </div>
-          <div class="card stat">
-            <div class="k"><span class="ic">🔥</span><span id="heat-k">Котёл кошмаров</span></div>
-            <div class="v" id="heat-v">—</div>
-            <div class="s" id="heat-s">При 100° бот сам заберёт 5 🍬</div>
-          </div>
-        </div>
-
         <div class="section-title">Баланс и прогресс</div>
         <div class="grid stats">
           <div class="card stat">
@@ -647,6 +637,61 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
       <section class="page" id="page-modules">
         <div class="grid two" id="modules-grid"></div>
         <p class="hint" style="margin-top:16px">Изменения подхватываются со следующего цикла бота — перезапуск не нужен.</p>
+      </section>
+
+      <!-- ================= NEW YEAR EVENT ================= -->
+      <section class="page" id="page-event">
+        <div class="card">
+          <div class="mod-head">
+            <div class="emoji">🎄</div>
+            <div class="body" style="flex:1"><h3>Играть в ивент за меня</h3><p id="ev-lead"></p></div>
+            <label class="switch" title="Включить или выключить"><input type="checkbox" data-setting="newyear_event_enabled" aria-label="Играть в новогодний ивент"><span></span></label>
+          </div>
+        </div>
+
+        <div class="section-title">Сегодня</div>
+        <div class="grid stats">
+          <div class="card stat">
+            <div class="k"><span class="ic">🍬</span>Конфеты</div>
+            <div class="v" id="ev-candy">—</div>
+            <div class="s" id="ev-candy-s">&nbsp;</div>
+          </div>
+          <div class="card stat">
+            <div class="k"><span class="ic">🎪</span>Ярмарка</div>
+            <div class="v" id="ev-fair">—</div>
+            <div class="bar"><i id="ev-fair-bar"></i></div>
+            <div class="s" id="ev-fair-s">&nbsp;</div>
+          </div>
+          <div class="card stat">
+            <div class="k"><span class="ic">📖</span>Находки за чтение</div>
+            <div class="v" id="ev-read">—</div>
+            <div class="bar"><i id="ev-read-bar"></i></div>
+            <div class="s">Леденец — 1 конфета, подарок — 3</div>
+          </div>
+          <div class="card stat">
+            <div class="k"><span class="ic">🔥</span>Общий очаг</div>
+            <div class="v" id="ev-heat">—</div>
+            <div class="bar"><i id="ev-heat-bar"></i></div>
+            <div class="s" id="ev-heat-s">&nbsp;</div>
+          </div>
+        </div>
+
+        <div class="grid two" style="margin-top:16px">
+          <div class="card">
+            <h3>Делает Buffy</h3>
+            <div class="setting"><div class="txt"><b>Пролог</b><span id="ev-prologue"></span></div></div>
+            <div class="setting"><div class="txt"><b>Ярмарка</b><span>Собирает гирлянды в темпе человека, пока не наберёт 20 конфет за день</span></div></div>
+            <div class="setting"><div class="txt"><b>Чтение</b><span>После дневного квеста дочитывает главы ради находок. Нужен включённый модуль «Чтение глав»</span></div></div>
+            <div class="setting"><div class="txt"><b>Общий очаг</b><span>Забирает 5 конфет, когда он нагреется до 100°</span></div></div>
+          </div>
+          <div class="card">
+            <h3>Решаешь ты</h3>
+            <div class="setting"><div class="txt"><b>Паки за 20 конфет</b><span>Из двух карт оставляешь одну</span></div><a class="link" data-url="https://mangabuff.ru/event/pack">Открыть →</a></div>
+            <div class="setting"><div class="txt"><b>Адвент-календарь</b><span>14 подарков за 6 000 купленных алмазов</span></div><a class="link" data-url="https://mangabuff.ru/advent">Открыть →</a></div>
+            <div class="setting"><div class="txt"><b>Тайный Санта</b><span>Отдаёшь от 1 до 4 своих карт, заявки до 31 декабря</span></div><a class="link" data-url="https://mangabuff.ru/secret-santa">Открыть →</a></div>
+            <div class="setting"><div class="txt"><b>Сжигание карт в очаге</b><span>Карта пропадает навсегда, Buffy этого не делает</span></div><a class="link" data-url="https://mangabuff.ru/event/pack">Открыть →</a></div>
+          </div>
+        </div>
       </section>
 
       <!-- ================= AWAKENING ================= -->
@@ -1043,9 +1088,6 @@ const MODULES = [
   { key: "comments_enabled", note: "⚠️ Правила сайта считают такие комментарии спамом: возможен бан от 1 до 7 дней", emoji: "💬", title: "Комментарии", stickers: true,
     text: "Пишет «спасибо» со стикером под прочитанными главами ради задания на 13 комментариев (+7 💎 за каждый). По умолчанию выключено.",
     more: "Под каждой главой — не больше одного комментария, под одним тайтлом — не больше 3 в день, между комментариями пауза 30–60 минут. Если Buffy читает один тайтл, комментарии идут и под главы других тайтлов из истории чтения, но никогда — под тайтлы из твоих закладок. Правила MangaBuff прямо называют «спасибо» и «спасибо за главу» спамом и наказывают баном от 1 до 7 дней. Включай, только если готов к этому риску." },
-  { key: "newyear_event_enabled", emoji: "🎄", title: "Новогодний ивент",
-    text: "Проходит пролог, играет на ярмарке до 20 конфет в день и собирает леденцы за чтение.",
-    more: "Buffy один раз проходит 12 заданий пролога, каждый день собирает гирлянды на ярмарке, пока не наберёт 20 конфет, дочитывает главы ради леденцов (до 35 в день) и забирает 5 конфет из общего очага при 100°. Играет в темпе человека. Паки, адвент-календарь, сжигание карт и Тайный Санта остаются за тобой: бот ничего не тратит." },
   { key: "tower_enabled", run: "tower", emoji: "🏰", title: "Башня Разлома",
     text: "Забирает награды экспедиций, снова отправляет отряд и качает штаб.",
     more: "Когда отряд возвращается из экспедиции, Buffy забирает награду (алмазы и кристаллы) и сразу отправляет его снова — в самую выгодную безопасную экспедицию с шансом успеха от 70%. Лишние кристаллы вкладывает в Штаб Башни. Один раз нужно выбрать отряд на сайте, дальше всё сам." },
@@ -1062,6 +1104,7 @@ const PAGES = {
   dash: ["Главная", "Всё, что Buffy делает прямо сейчас"],
   modules: ["Модули", "Что бот делает за тебя"],
   awaken: ["Пробуждение", "Перебор статов выбранной карты"],
+  event: ["Новый год", "Щелкунчик и секрет полуночи"],
   notify: ["Telegram", "Уведомления на телефон"],
   network: ["Сеть", "Подключение к MangaBuff"],
   log: ["Журнал", "Что Buffy сделал — простыми словами"],
@@ -1160,6 +1203,7 @@ function mockApi() {
     clear_logs: async () => { logs = []; return true; },
     get_state: async () => ({
       status, uptime_sec: 3720, profile: onboarded ? DEMO_PROFILE : null,
+      event: { balance: 34, reading_today: 2, temperature: 9, heat_taken: false, fair_today: 20, fair_done: true, prologue_done: true },
       cards: { found: 6, max: 10, ready: false, cooldown: "28 мин" },
       chapters: { read: 55, max: 75, manga: "solo-leveling" },
       panel: { next_action: "Арена", next_wake_at: new Date(Date.now() + 492000).toISOString(), energy: 0,
@@ -1634,21 +1678,32 @@ $("#seal-new").addEventListener("click", () => { sealShowForm = true; renderSeal
 
 $("#reroll-edit-cancel").addEventListener("click", () => openInlineEdit(false));
 
+let lastEvent = null;
+function renderEvent(ev) {
+  lastEvent = ev = ev || {};
+  const on = !!settings.newyear_event_enabled, num = (v) => v == null ? "—" : fmt(v);
+  $("#nav-event").hidden = ![11, 0].includes(new Date().getMonth());  // the event page lives in December and January
+  $("#ev-lead").textContent = on ? "Включено. Buffy проверяет ивент примерно раз в полчаса и ничего не тратит."
+    : "Выключено. Включи, и Buffy сам будет собирать бесплатные конфеты. Тратить их он не будет.";
+  $("#ev-candy").textContent = num(ev.balance);
+  $("#ev-candy-s").textContent = ev.balance == null ? (on ? "Появятся после проверки ивента" : "Появятся, когда включишь ивент")
+    : ev.balance >= 20 ? `Хватает на паки: ${Math.floor(ev.balance / 20)}` : `До пака ещё ${20 - ev.balance}`;
+  $("#ev-fair").innerHTML = `${num(ev.fair_today)}<small> / 20</small>`;
+  $("#ev-fair-bar").style.width = pct(ev.fair_today || 0, 20) + "%";
+  $("#ev-fair-s").textContent = ev.fair_done ? "На сегодня всё ✅" : "Обновится в 00:00 МСК";
+  $("#ev-read").innerHTML = `${num(ev.reading_today)}<small> / 35</small>`;
+  $("#ev-read-bar").style.width = pct(ev.reading_today || 0, 35) + "%";
+  $("#ev-heat").textContent = ev.temperature == null ? "—" : `${ev.temperature}°`;
+  $("#ev-heat-bar").style.width = pct(ev.temperature || 0, 100) + "%";
+  $("#ev-heat-s").textContent = ev.heat_taken ? "5 🍬 сегодня забраны ✅" : "При 100° Buffy заберёт 5 🍬";
+  $("#ev-prologue").textContent = ev.prologue_done ? "Пройден ✅" : "Пройдёт 12 заданий сам, один раз на аккаунт";
+}
+
 function renderState(st) {
   if ("profile" in st) renderProfile(st.profile);
   if ("reroll" in st) { lastReroll = st.reroll; renderReroll(st.reroll); }
   if ("seal" in st) { lastSeal = st.seal; renderSeal(st.seal); }
-  const hw = st.halloween, hwEl = $("#hw-candies");
-  if (hwEl) hwEl.textContent = hw ? `🍬 ${hw.balance ?? 0} конфет · за чтение сегодня ${hw.reading_today}/35 · ` : "";
-  for (const id of ["#hw-title", "#hw-grid"]) $(id).hidden = !hw;
-  if (hw) {
-    $("#hw-title").textContent = hw.winter ? "Новый год" : "Хэллоуин";
-    $("#heat-k").textContent = hw.winter ? "Общий очаг" : "Котёл кошмаров";
-  }
-  $("#candy-v").textContent = hw && hw.balance != null ? fmt(hw.balance) : "—";
-  $("#candy-s").textContent = hw ? `За чтение сегодня ${hw.reading_today} / 35` : "Появятся через пару секунд после запуска бота";
-  $("#heat-v").textContent = hw && hw.temperature != null ? `${hw.temperature}°` : "—";
-  $("#heat-s").textContent = hw && hw.heat_taken ? "Угощение сегодня забрано ✅" : "При 100° бот сам заберёт 5 🍬";
+  renderEvent(st.event);
   if (st.status !== status || !!st.manual_busy !== manualBusy) { manualBusy = !!st.manual_busy; renderStatus(st.status); }
   const c = st.cards, ch = st.chapters, p = st.panel, r = st.rank;
 
@@ -1791,6 +1846,7 @@ function bindSwitches(root = document) {
       if (ok === false) { inp.checked = !inp.checked; toast("Не удалось сохранить", "err"); return; }
       settings[key] = inp.checked;
       renderManual(lastManual);
+      if (key === "newyear_event_enabled") renderEvent(lastEvent);
       if (key === "tg_enabled") { renderTg(); renderModules(); }
       if (key === "profile_theme" || key === "winter_theme") { applyWinter(); applyTheme(boot.profile && boot.profile.theme); }
       $$(`input[data-setting="${key}"]`).forEach((o) => { if (o !== inp) o.checked = inp.checked; });
