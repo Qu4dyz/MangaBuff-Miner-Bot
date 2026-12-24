@@ -622,8 +622,7 @@ class TelegramNotifier:
             "🎃 <b>На сайте открылся ивент</b>\n\n"
             "Появились страницы, которых раньше не было:\n"
             f"{body}\n\n"
-            "Можно заходить и смотреть механики (квест, мини-игра, паки, freebies), "
-            "чтобы нормально дописать автоматизацию.\n\n"
+            "Можно заходить и смотреть.\n\n"
             "👉 <a href=\"https://mangabuff.ru/\">mangabuff.ru</a>"
         )
         self.send_message(msg, disable_preview=False, force_sound=True)
