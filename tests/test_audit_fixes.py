@@ -306,7 +306,7 @@ class AntiBotEpisodeTests(unittest.TestCase):
     def test_guest_notifications_page_logs_in_again_without_asking_the_owner(self):
         b = bot()
         b._keep_logged_in = Mock(return_value=True)
-        page = SimpleNamespace(status_code=200, text="<html><title>Манга</title>Авторизация Забыли пароль? Войти</html>")
+        page = SimpleNamespace(status_code=200, text="<html><title>Манга</title>window.user_id = 0; Авторизация Забыли пароль?</html>")
         from bs4 import BeautifulSoup
         b._notifications_hidden(page, BeautifulSoup(page.text, "html.parser"))
         b._keep_logged_in.assert_called_once_with(force=True)

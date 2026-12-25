@@ -1640,9 +1640,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         if count == 0 and badge is not None:
             return  # really nothing there
         title = soup.title.get_text(strip=True)[:60] if soup.title else "без заголовка"
-        if "Забыли пароль?" in res.text and "Авторизация" in res.text:
-            # A guest page with the login form (seen ~20 times a day since 2026-11-24): the session
-            # dropped, not a browser check, so log in again instead of asking the owner for anything
+        if not re.search(r"window\.user_id\s*=\s*['\"]?[1-9]", res.text):
+            # A guest page: the session dropped, not a browser check, so log in again instead of asking the
+            # owner. The login form proves nothing: logged-in pages carry it too (2026-12-25).
             self.log("♻️ Уведомления: сайт отдал страницу гостя — проверяю вход")
             self._keep_logged_in(force=True)
             return
@@ -4437,7 +4437,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 midnight_lag = (
                     ch_read >= ch_max
                     and cards_found < cards_max
-                    and self._msk_now().hour < 6
+                    and self._msk_now().hour < 1  # the site resets at about 00:40 MSK
                 )
 
                 if midnight_lag and not card_ready:

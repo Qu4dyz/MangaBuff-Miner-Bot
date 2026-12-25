@@ -148,7 +148,8 @@ class UpdateTests(unittest.TestCase):
 
     @patch('engine.time.sleep')
     def test_empty_notifications_page_with_unread_count_alerts_once(self, sleep):
-        hidden = '<html><title>MangaBuff</title><span class="header-notifications__count">12</span></html>'
+        # logged in, though the login form is on the page as on every page of the site
+        hidden = '<html><title>MangaBuff</title>window.user_id = 279379; Авторизация Забыли пароль?<span class="header-notifications__count">12</span></html>'
         self.bot.session.get.return_value = response(hidden)
         with patch('builtins.open', side_effect=OSError):
             self.bot.clean_unwanted_notifications(active_trade_ids=[])
