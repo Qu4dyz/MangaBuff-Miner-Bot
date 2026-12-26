@@ -215,6 +215,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         self._tower_next_check_at = 0.0
         self._tower_ends_at = 0.0
         self._last_notif_poll_at = 0.0
+        self._last_notif_page_at = 0.0
         # One-off module runs requested from the desktop app
         self._manual_queue = collections.deque()
         self.manual_callback = None
@@ -1395,23 +1396,23 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception as e:
             self.log(f"📡 Живой канал сайта не запустился ({e}) — обмены проверяю как раньше.")
 
-    def check_trade_offers(self):
+    def check_trade_offers(self, notif_page=True):
         """
         Check for incoming trade proposals on MangaBuff.
-        1. Checks /notifications?type=trade and /trades.
+        1. Checks /trades and, with notif_page, /notifications?type=trade.
         2. Retrieves trade preview JSON (initiator, give cards, receive cards).
         3. Sends Telegram alert with details and direct link.
         """
         with self._trade_lock:
-            return self._check_trade_offers_locked()
+            return self._check_trade_offers_locked(notif_page)
 
-    def _check_trade_offers_locked(self):
+    def _check_trade_offers_locked(self, notif_page):
         try:
             trades_found = []
 
             # Check /notifications?type=trade
-            res_notif = self.session.get("https://mangabuff.ru/notifications?type=trade", timeout=10)
-            if res_notif.status_code == 200:
+            res_notif = self.session.get("https://mangabuff.ru/notifications?type=trade", timeout=10) if notif_page else None
+            if res_notif is not None and res_notif.status_code == 200:
                 soup_n = BeautifulSoup(res_notif.text, "html.parser")
                 for item in soup_n.select(".notifications__item"):
                     trade_btn = item.select_one(".js-notification-trade-open") or item.select_one("[data-trade-id]")
@@ -1660,8 +1661,15 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                                        "дальше бот продолжит сам.")
 
     def process_mangabuff_notifications(self):
-        """Parse notifications tab for trade offers and clean unwanted site notifications."""
-        active_trades = self.check_trade_offers()
+        """Check trade offers and, every 2 h, clean unwanted site notifications. Opened every 10 min, the
+        notifications page asks to confirm you are not a robot (2026-12-25, 2026-12-26); offers do not
+        wait for it: the live channel and /trades report them."""
+        full = time.time() - self._last_notif_page_at >= 2 * 3600
+        if full:
+            self._last_notif_page_at = time.time()
+        active_trades = self.check_trade_offers(notif_page=full)
+        if not full:
+            return 0
         return self.clean_unwanted_notifications(active_trade_ids=active_trades)
 
     def _bookmarked_slugs(self):

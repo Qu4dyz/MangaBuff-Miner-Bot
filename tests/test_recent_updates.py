@@ -160,6 +160,16 @@ class UpdateTests(unittest.TestCase):
         self.bot.clean_unwanted_notifications(active_trade_ids=[])
         self.bot.notifier.notify_alert.assert_not_called()   # really nothing unread
 
+    @patch('engine.time.sleep')
+    def test_notifications_page_is_opened_rarely_but_trades_every_time(self, sleep):
+        self.bot._last_notif_page_at = 0.0
+        self.bot.session.get.return_value = response()
+        for _ in range(3):
+            self.bot.process_mangabuff_notifications()
+        urls = [call.args[0] for call in self.bot.session.get.call_args_list]
+        self.assertEqual(sum('/notifications' in url for url in urls), 3)   # one full round: trade, all, other
+        self.assertEqual(sum(url.endswith('/trades') for url in urls), 3)
+
     def trade_setup(self, delivered):
         self.bot.session.get.side_effect = [
             response('<div class="notifications__item" data-id="1"><button data-trade-id="10"></button></div>'),
