@@ -186,12 +186,10 @@ def load_cookies_into(session, cookies: dict):
         if value is None:
             continue
         try:
-            session.cookies.set(name, str(value))
+            # Without a domain the login cookie would go to every host we ask, check.ddos-guard.net included
+            session.cookies.set(name, str(value), domain="mangabuff.ru")
         except Exception:
-            try:
-                session.cookies.update({name: str(value)})
-            except Exception:
-                pass
+            pass
 
 
 def _deadline_call(fn, wall_sec: float):
@@ -246,8 +244,8 @@ def try_refresh_ddos_guard(session, origin: str = "https://mangabuff.ru/") -> bo
         ddg2 = jar.get("__ddg2") or jar.get("__ddg2_")
         if ddg2:
             try:
-                session.cookies.set("__ddg2_", str(ddg2))
-                session.cookies.set("__ddg2", str(ddg2))
+                session.cookies.set("__ddg2_", str(ddg2), domain="mangabuff.ru")
+                session.cookies.set("__ddg2", str(ddg2), domain="mangabuff.ru")
             except Exception:
                 pass
     except Exception:

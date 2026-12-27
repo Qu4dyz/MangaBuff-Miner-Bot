@@ -297,9 +297,11 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(self.notifier.notify_trade_offer('10', receive_photos=[b'r'], wait=True), (False, 'timeout'))
         self.notifier.send_media_group.assert_not_called()
 
-    def test_trade_album_failure_is_reported(self):
+    def test_refused_trade_picture_does_not_resend_the_text(self):
         self.notifier.send_media_group.return_value = (False, 'bad image')
-        self.assertEqual(self.notifier.notify_trade_offer('10', receive_photos=[b'r'], wait=True), (False, 'bad image'))
+        sent, detail = self.notifier.notify_trade_offer('10', receive_photos=[b'r'], wait=True)
+        self.assertTrue(sent)
+        self.assertIn('bad image', detail)
 
 
 class LoginBackoffTests(unittest.TestCase):

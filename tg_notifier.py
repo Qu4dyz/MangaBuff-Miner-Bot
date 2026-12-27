@@ -251,7 +251,7 @@ class TelegramNotifier:
             else:
                 return False, f"HTTP {response.status_code}: {response.text[:200]}"
         except requests.RequestException as e:
-            return False, str(e)
+            return False, str(e).replace(token, "<tg-token>")  # the error text holds the URL with the token
 
     def _send_photo_http(self, photo_bytes, caption=None, parse_mode="HTML", disable_notification=False):
         token, chat_id, enabled = self.get_credentials()
@@ -286,7 +286,7 @@ class TelegramNotifier:
             else:
                 return False, f"HTTP {response.status_code}: {response.text[:200]}"
         except requests.RequestException as e:
-            return False, str(e)
+            return False, str(e).replace(token, "<tg-token>")  # the error text holds the URL with the token
 
     def _send_media_group_http(self, photos, caption=None, parse_mode="HTML", disable_notification=False):
         """Send 2–10 photos as a Telegram album. Caption attaches to the first photo."""
@@ -343,7 +343,7 @@ class TelegramNotifier:
             else:
                 return False, f"HTTP {response.status_code}: {response.text[:200]}"
         except requests.RequestException as e:
-            return False, str(e)
+            return False, str(e).replace(token, "<tg-token>")  # the error text holds the URL with the token
 
     def send_message(self, text, parse_mode="HTML", wait=False, disable_preview=True, silent=None, force_sound=False):
         """Send message asynchronously (or synchronously if wait=True).
@@ -481,6 +481,9 @@ class TelegramNotifier:
             self.send_message(msg, disable_preview=False)
 
 
+    def can_send(self):
+        return all(self.get_credentials())
+
     def notify_trade_offer(
         self,
         trade_id,
@@ -497,6 +500,7 @@ class TelegramNotifier:
         1) text summary + link
         2) album/photo «📥 ВЫ ПОЛУЧИТЕ»
         3) album/photo «📤 ВЫ ОТДАДИТЕ»
+        The offer counts as delivered once the text is: a refused picture must not send it again and again.
         """
         recv_photos = [p for p in (receive_photos or []) if p]
         give_photos_list = [p for p in (give_photos or []) if p]
@@ -527,7 +531,7 @@ class TelegramNotifier:
                     parse_mode="HTML", wait=wait,
                 )
                 if not success:
-                    return False, detail
+                    return True, f"картинки не отправлены: {detail}"
         return True, "OK" if wait else "Queued"
 
     def notify_trade_status(self, trade_id, user_name="Пользователь", status="canceled"):

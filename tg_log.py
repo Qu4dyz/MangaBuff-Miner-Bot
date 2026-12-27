@@ -35,7 +35,7 @@ class _Tee:
 def _secrets():
     saved = DataManager.load_json(os.path.join(BASE_DIR, "user_data.json"))
     names = ("MANGA_LOGIN", "MANGA_PASSWORD", "MANGABUFF_PROXY", "PROXY", "TG_TOKEN", "TG_CHAT_ID")
-    return [saved.get(k) for k in ("email", "password", "tg_token", "tg_chat_id", "proxy")] + [os.getenv(k) for k in names]
+    return [DataManager.get_credentials()[1]] + [saved.get(k) for k in ("email", "tg_token", "tg_chat_id", "proxy")] + [os.getenv(k) for k in names]
 
 
 def _send_log(notifier, token, chat_id):

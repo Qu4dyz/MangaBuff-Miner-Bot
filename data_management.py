@@ -1,3 +1,4 @@
+import base64
 import os
 import json
 import logging
@@ -23,8 +24,15 @@ def _read_for_update(filename):
         try:
             with open(filename, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except json.JSONDecodeError:
-            return {}  # a corrupt file is rewritten, as before
+        except ValueError:  # cut short or damaged: broken JSON or broken UTF-8
+            if filename != DATA_FILE:
+                return {}
+            logging.getLogger("buffy").warning("settings file is damaged, using its copy")
+            try:
+                with open(filename + ".bak", "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except (FileNotFoundError, ValueError):
+                return {}
         except PermissionError:
             if attempt == _RETRIES - 1:
                 raise
@@ -45,6 +53,48 @@ def _replace_with_retry(temp_name, filename):
                     pass
                 raise
             time.sleep(_PAUSE)
+
+
+def _dpapi(data, encrypt):
+    """Encrypt or decrypt bytes for the current Windows user."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_char))]
+
+    source = Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
+    result = Blob()
+    crypt32 = ctypes.windll.crypt32
+    call = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
+    if not call(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):  # 1: never show a window
+        raise OSError("Windows could not process the saved login")
+    try:
+        return ctypes.string_at(result.data, result.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(result.data)
+
+
+_PROTECTED = "dpapi:"
+
+
+def _protect(text):
+    """Login data on disk, readable only by this Windows user. Other systems keep it as is (file mode 600)."""
+    if os.name != "nt" or not text:
+        return text
+    try:
+        return _PROTECTED + base64.b64encode(_dpapi(text.encode("utf-8"), True)).decode("ascii")
+    except OSError:
+        return text
+
+
+def _unprotect(value):
+    if not str(value or "").startswith(_PROTECTED):
+        return value
+    try:
+        return _dpapi(base64.b64decode(value[len(_PROTECTED):]), False).decode("utf-8")
+    except (OSError, ValueError, AttributeError):  # copied from another computer or Windows user: sign in again
+        return None
 
 
 # ==========================================
@@ -76,22 +126,37 @@ class DataManager:
             os.makedirs(dir_name, exist_ok=True)
 
             # Atomic write via temp file
-            with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False, encoding="utf-8") as tf:
-                json.dump(current, tf, indent=4, ensure_ascii=False)
-                temp_name = tf.name
-            _replace_with_retry(temp_name, filename)
+            for target in (filename, filename + ".bak") if filename == DATA_FILE else (filename,):
+                with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False, encoding="utf-8") as tf:
+                    json.dump(current, tf, indent=4, ensure_ascii=False)
+                    tf.flush()
+                    os.fsync(tf.fileno())  # else a power cut can leave an empty file under the new name
+                    temp_name = tf.name
+                _replace_with_retry(temp_name, target)
         except OSError as e:
             logging.getLogger("buffy").warning("settings not saved to %s: %s", filename, e)
 
     @staticmethod
     def get_credentials():
         data = DataManager.load_json(DATA_FILE)
-        return data.get("email"), data.get("password")
+        return data.get("email"), _unprotect(data.get("password"))
 
     @staticmethod
     def set_credentials(email, password, login_method=None):
         # login_method "social": no password, the bot lives on cookies from Buffy's sign-in window
-        DataManager.save_json(DATA_FILE, {"email": email, "password": password, "login_method": login_method})
+        DataManager.save_json(DATA_FILE, {"email": email, "password": _protect(password), "login_method": login_method})
+
+    @staticmethod
+    def protect_saved_login():
+        """Encrypt a login saved by a version that kept it as plain text (Windows only)."""
+        if os.name != "nt":
+            return
+        password = DataManager.load_json(DATA_FILE).get("password")
+        if password and not password.startswith(_PROTECTED):
+            DataManager.save_json(DATA_FILE, {"password": _protect(password)})
+        cookies = DataManager.load_json(SESSION_FILE).get("cookies")
+        if cookies and isinstance(cookies, dict):
+            DataManager.save_json(SESSION_FILE, {"cookies": _protect(json.dumps(cookies))})
 
     @staticmethod
     def has_login():
@@ -104,7 +169,10 @@ class DataManager:
                     "tower_no_squad", "tower_squad", "tracked_active_trades", "visit_ping_day",
                     "halloween_candy_day", "halloween_event_info", "halloween_watch_state", "account_profile",
                     "halloween_heat_claimed_day", "halloween_heat_locked_alert_day",
-                    "newyear_prologue_done", "newyear_fair_day")
+                    "newyear_prologue_done", "newyear_fair_day",
+                    "awaken_reroll", "seal_reroll", "awaken_energy", "reroll_essence",
+                    "owned_stickers", "comment_sticker_pick", "comment_pool", "comment_day", "bookmark_slugs",
+                    "club_blocked_date", "visit_alert_day", "login_streak_restore_day", "tg_day", "tg_day_prev")
     ACCOUNT_FILES = ("reading_state.json", "manual_arena_state.json", "jackpot_cards.json", "arena_management.json")
 
     @staticmethod
@@ -136,8 +204,9 @@ class DataManager:
 
     @staticmethod
     def save_session(cookies_dict, csrf_token, user_agent):
+        packed = _protect(json.dumps(cookies_dict))
         data = {
-            "cookies": cookies_dict,
+            "cookies": packed if packed.startswith(_PROTECTED) else cookies_dict,
             "csrf": csrf_token,
             "agent": user_agent,
             "timestamp": time.time()
@@ -146,7 +215,10 @@ class DataManager:
 
     @staticmethod
     def load_session():
-        return DataManager.load_json(SESSION_FILE)
+        data = DataManager.load_json(SESSION_FILE)
+        if isinstance(data.get("cookies"), str):
+            data["cookies"] = json.loads(_unprotect(data["cookies"]) or "{}")
+        return data
 
     @staticmethod
     def get_setting(key, default=None):
@@ -156,6 +228,16 @@ class DataManager:
     @staticmethod
     def set_setting(key, value):
         DataManager.save_json(DATA_FILE, {key: value})
+
+    @staticmethod
+    def update_setting(key, change):
+        """Read, change and write one setting with no other write in between, so the app's Stop button and the
+        bot thread cannot undo each other. change(value) returns the new value, or None to leave it."""
+        with _WRITE_LOCK:
+            value = change(DataManager.get_setting(key))
+            if value is not None:
+                DataManager.set_setting(key, value)
+            return value
 
     @staticmethod
     def load_reading_state():

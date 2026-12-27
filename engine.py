@@ -22,6 +22,7 @@ from http_session import (
     CHROME_UA,
     GuardedSession,
     cookies_to_dict,
+    error_detail,
     create_raw_session,
     has_curl_cffi,
     is_anti_bot_page,
@@ -1195,6 +1196,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
     def _notify_trade(self, tid, session, author=None):
         """Send one trade offer to Telegram with its cards; returns the other user's name, or None when not sent.
         session is the bot's own, or a separate one when the live channel calls from its thread."""
+        if not self.notifier.can_send():
+            return None  # Telegram is off: no pictures to fetch, the offer waits until it is on
         try:
             preview_res = session.get(f"https://mangabuff.ru/trades/{tid}/preview", timeout=10)
             if preview_res.status_code != 200:
@@ -1243,7 +1246,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             if not delivered:
                 self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
                 return None
-            self.log(f"🤝 Обнаружено предложение обмена #{tid} от {user_name}! Отправлено в Telegram.")
+            self.log(f"🤝 Обнаружено предложение обмена #{tid} от {user_name}! Отправлено в Telegram."
+                     + (f" ({detail})" if str(detail).startswith("картинки") else ""))
             return user_name
         except Exception as ex:
             self.log(f"⚠️ Ошибка получения информации об обмене #{tid}: {ex}")
@@ -1623,8 +1627,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
             if read_count > 0:
                 self.log(
-                    f"🧹 Прочитано уведомлений MangaBuff: {read_count} шт. "
-                    f"(главы манги и комментарии оставлены непрочитанными)"
+                    f"🧹 Убрал лишние уведомления на сайте: {read_count}. "
+                    "Новые главы и комментарии не трогал."
                 )
             return read_count
 
@@ -2580,10 +2584,6 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception as e:
             self.log(f"⚠️ Ошибка получения инфо карты из инвентаря: {e}")
         return None, None
-
-    def _fetch_latest_card_copy_number(self, card_name=None):
-        num, _ = self._fetch_latest_card_details(card_name)
-        return num
 
     def check_and_claim_quests(self):
         """Parse all daily quests on /battle and claim any completed unclaimed quests."""
@@ -3552,7 +3552,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
 
     def start_battle(self):
-        """POST to the matchmaking endpoint; return redirect_url or error code."""
+        """POST to the matchmaking endpoint; return redirect_url or error code.
+        On None, _arena_refusal holds the site's reason, or None when it was only a connection trouble."""
+        self._arena_refusal = None
         try:
             res = self.session.post(
                 getattr(self, '_arena_start_url', 'https://mangabuff.ru/battle/fight/start'),
@@ -3570,14 +3572,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 self.notifier.notify_alert("Капча Cloudflare Turnstile", "Бот обнаружил проверку капчи на сайте. Пожалуйста, пройдите её в браузере.")
                 return "CAPTCHA"
 
-            if res.status_code == 419:
-                if self._handle_session_expired():
-                    return self.start_battle()
-                return None
-
             if card_barred_response(res):
                 return "CARD_BARRED"
-            if res.status_code in (400, 422):
+            if res.status_code in (400, 419, 422):  # 419: the session has already signed in again and repeated it
+                self._arena_refusal = f"HTTP {res.status_code} {error_detail(res)}".strip()
                 return None
 
             try:
@@ -3588,6 +3586,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             if data.get("success") is False or data.get("status") is False:
                 if data.get("energy_left") == 0 or data.get("energy") == 0:
                     return "NO_ENERGY"
+                self._arena_refusal = str(data.get("message") or data.get("error") or "без причины")[:200]
                 return None
 
             redirect_url = data.get("redirect_url")
@@ -3687,33 +3686,6 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception as e:
             print(f"Preserve card error: {e}")
 
-    def check_active_deck(self):
-        """Check for active deck marker before battling."""
-        try:
-            res = self.session.get("https://mangabuff.ru/battle", timeout=10)
-            if res.status_code != 200:
-                return True
-            soup = BeautifulSoup(res.text, "html.parser")
-            text = soup.get_text(" ", strip=True).lower()
-            empty_markers = [
-                "нет активной колод", "колода пуст", "no active deck",
-                "deck is empty", "установите колод", "set a deck"
-            ]
-            if any(m in text for m in empty_markers):
-                print("⚠️ Possible empty deck detected — proceeding with battles anyway.")
-            return True
-        except Exception:
-            return True
-
-    def _handle_session_expired(self):
-        """Re-authenticate when the server rejects the session."""
-        self.log("♻️ Session expired. Re-logging in...")
-        if self.login_and_steal_keys():
-            self.log("✅ Re-login successful! Resuming...")
-            return True
-        self.log("❌ Re-login failed. Stopping.")
-        return False
-
     def _find_active_claim_url(self):
         """Parse /balance HTML for the currently CLAIMABLE daily-reward button."""
         self._balance_unavailable = True  # None below then means "could not look", not "nothing to claim"
@@ -3776,6 +3748,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         losses = 0
         consecutive_zero_essence = 0
         consecutive_unknown = 0
+        refusal, refused = None, 0
         next_micro_break = random.randint(12, 18)
         cap_reached = False
         attempts = 0
@@ -3806,10 +3779,17 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             ' Подбор колоды выключен — замени её вручную.'))
                 break
             elif not match_url:
+                reason = getattr(self, '_arena_refusal', None)
+                refused = (refused + 1 if reason == refusal else 1) if reason else 0
+                refusal = reason
+                if refused >= 3:
+                    self.log(f"🚫 Арена: сайт три раза подряд не начал бой ({reason}) — попробую в следующем заходе.")
+                    break
                 print("Matchmaking transient — backing off 25s, will retry.")
                 self._pause(25)
                 continue
 
+            refusal, refused = None, 0
             result = self.check_battle_result(match_url)
             if result is None:
                 consecutive_unknown += 1
@@ -4036,15 +4016,9 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             emptied = True
                             break
                         elif response.status_code == 419:
-                            self.log("♻️ Session expired (419). Auto-refreshing...")
-                            if self.login_and_steal_keys():
-                                self.log("✅ Re-login successful! Resuming...")
-                                consecutive_errors = 0
-                                time.sleep(1)
-                                continue
-                            else:
-                                self.log("❌ Re-login failed. Stopping.")
-                                break
+                            # The session has already signed in again and repeated the hit
+                            self.log("⚠️ Шахта: сайт не принимает сессию (419) — попробую в следующем цикле.")
+                            break
                         elif response.status_code == 429:
                             self.log("⚠️ Rate limited (429). Backing off 30s...")
                             time.sleep(30)

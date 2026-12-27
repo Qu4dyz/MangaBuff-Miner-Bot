@@ -15,13 +15,8 @@ import re
 import statistics
 import tempfile
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from itertools import combinations
-from math import isfinite, sqrt
 from pathlib import Path
-from statistics import mean
-from typing import Callable
 from urllib.parse import urljoin, urlparse, urlsplit
 
 from bs4 import BeautifulSoup
@@ -38,7 +33,6 @@ from utils import get_seconds_until_midnight_msk
 # ==========================================
 MODEL_VERSION = 'arena-approx-2026-10-14-v2'
 MANAGEMENT_FILE = os.path.join(BASE_DIR, 'arena_management.json')
-RESEARCH_FILE = os.path.join(BASE_DIR, 'arena_research.json')
 ORIGIN = 'https://mangabuff.ru'
 
 BUFF_CODES = ('blood_rage', 'predator_eye', 'mad_charge', 'blood_thirst',
@@ -87,7 +81,6 @@ ASSUMPTIONS = [
 ]
 
 STAT_KEYS = ('attack', 'health', 'crit_chance')
-SEAL_COST = 500
 
 
 # ==========================================
@@ -215,183 +208,6 @@ def parse_roll_card(response: dict) -> dict:
     else:
         result['seal_code'] = source.get('seal_code', source.get('battle_seal_id'))
     return result
-
-
-def fingerprint(card: dict) -> tuple:
-    c = parse_roll_card(card)
-    return tuple(c[k] for k in STAT_KEYS) + (c.get('seal_code'),)
-
-
-def stat_lock_options():
-    return [{'locked_stats': list(keys), 'cost': 300 * 2 ** len(keys)}
-            for count in range(3) for keys in combinations(STAT_KEYS, count)]
-
-
-def quantile(values, probability):
-    values = sorted(_number(v) for v in values)
-    if not values or not 0 <= probability <= 1:
-        raise ValueError('Empty observations/invalid quantile')
-    position = (len(values) - 1) * probability
-    lo = int(position)
-    hi = min(lo + 1, len(values) - 1)
-    return values[lo] + (values[hi] - values[lo]) * (position - lo)
-
-
-def empirical_thresholds(samples):
-    cards = [parse_roll_card(sample) for sample in samples]
-    return {key: {'median': quantile([c[key] for c in cards], .5),
-                  'p90': quantile([c[key] for c in cards], .9)} for key in STAT_KEYS} if cards else {}
-
-
-def _flag(value):
-    return value is True or str(value).lower() in ('1', 'true', 'yes')
-
-
-def _unsafe(card, protected):
-    copy_id = str(card.get('card_user_id', card.get('id', '')))
-    return (not copy_id or copy_id in {str(i) for i in protected}
-            or any(_flag(card.get(k)) for k in ('is_locked', 'is_lock', 'in_trade', 'is_in_trade', 'is_active', 'is_best', 'protected')))
-
-
-def _progression_score(card):
-    return card['attack'] * (1 + card['crit_chance'] / 100) * sqrt(card['health'])
-
-
-def choose_test_card(cards, protected):
-    """Weakest eligible copy; exclude base identities used by protected copies."""
-    protected = {str(i) for i in protected}
-    protected_bases = {str(c['card_id']) for c in cards
-                       if str(c.get('card_user_id', c.get('id', ''))) in protected and c.get('card_id') is not None}
-    eligible = []
-    for card in cards:
-        if _unsafe(card, protected) or str(card.get('card_id', '')) in protected_bases:
-            continue
-        try:
-            eligible.append(parse_roll_card(card))
-        except (ValueError, TypeError):
-            continue
-    return min(eligible, key=lambda c: (_progression_score(c), c['card_user_id'])) if eligible else None
-
-
-def plan_reroll(card, samples, budget, protectedIDs, evaluator: Callable | None = None):
-    """Return one research action. Caller must re-protect newly strong results."""
-    if _unsafe(card, protectedIDs):
-        return None
-    current = parse_roll_card(card)
-    observed = []
-    for sample in samples:
-        try:
-            outcome = parse_roll_card(sample)
-        except (ValueError, TypeError):
-            continue
-        if outcome['card_user_id'] == current['card_user_id']:
-            observed.append((sample.get('type', sample.get('mode', 'stats')), outcome, sample.get('locked_stats', [])))
-    if len(observed) < 3:
-        kind = 'seal' if observed and not any(mode == 'seal' for mode, _, _ in observed) else 'stats'
-        cost = SEAL_COST if kind == 'seal' else 300
-        return {'type': kind, 'locked_stats': [], 'cost': cost, 'card_user_id': current['card_user_id'],
-                'rationale': 'weak-copy research; insufficient same-copy observations', 'research': True} if budget >= cost else None
-    evaluate = evaluator or _progression_score
-    baseline = evaluate(current)
-    actions = []
-    stats = [c for mode, c, locks in observed if mode == 'stats' and not locks]
-    for option in stat_lock_options():
-        if option['cost'] > budget or len(stats) < 3:
-            continue
-        gains = []
-        for outcome in stats:
-            candidate = dict(current)
-            for key in STAT_KEYS:
-                if key not in option['locked_stats']:
-                    candidate[key] = outcome[key]
-            gains.append(evaluate(candidate) - baseline)
-        gain = mean(gains)
-        if gain > 0:
-            actions.append({**option, 'type': 'stats', 'expected_gain': gain, 'gain_per_essence': gain / option['cost']})
-    seals = [c for mode, c, _ in observed if mode == 'seal']
-    if evaluator and len(seals) >= 3 and budget >= SEAL_COST:
-        gain = mean(evaluate({**current, 'seal_code': c.get('seal_code'), 'seal': c.get('seal')}) - baseline for c in seals)
-        if gain > 0:
-            actions.append({'type': 'seal', 'locked_stats': [], 'cost': SEAL_COST,
-                            'expected_gain': gain, 'gain_per_essence': gain / SEAL_COST})
-    if not actions:
-        return None
-    result = max(actions, key=lambda a: a['gain_per_essence'])
-    result.update(card_user_id=current['card_user_id'], research=True,
-                  rationale='empirical same-copy expected gain; replacement can worsen unlocked values')
-    return result
-
-
-@dataclass
-class TestLedger:
-    """One unresolved mutation at a time; uncertainty never refunds a reservation."""
-    budget: int
-    protected_ids: set = field(default_factory=set)
-    spent: int = 0
-    day: str = field(default_factory=lambda: datetime.now(timezone.utc).date().isoformat())
-    pending: dict | None = None
-    entries: list = field(default_factory=list)
-    protected_fingerprints: dict = field(default_factory=dict)
-    observed_balance: int | None = None
-
-    @property
-    def remaining(self):
-        return max(0, self.budget - self.spent)
-
-    def shield(self, cards):
-        for card in cards:
-            copy_id = str(card.get('card_user_id', card.get('id', '')))
-            self.protected_ids.add(copy_id)
-            self.protected_fingerprints[copy_id] = fingerprint(card)
-
-    def assert_protected_unchanged(self, cards):
-        actual = {str(c.get('card_user_id', c.get('id', ''))): fingerprint(c) for c in cards}
-        if any(actual.get(cid) != value for cid, value in self.protected_fingerprints.items()):
-            raise ValueError('Protected card missing or changed')
-
-    def reserve(self, action, card, balance=None):
-        if self.pending is not None:
-            raise ValueError('Unresolved mutation; reconcile first, never replay')
-        if _unsafe(card, self.protected_ids) or str(action.get('card_user_id')) != str(card.get('card_user_id', card.get('id', ''))):
-            raise ValueError('Protected or mismatched card')
-        kind = action.get('type')
-        locks = action.get('locked_stats', [])
-        if kind not in ('stats', 'seal') or len(set(locks)) != len(locks) or len(locks) > 2 or any(k not in STAT_KEYS for k in locks) or (kind == 'seal' and locks):
-            raise ValueError('Invalid mutation')
-        cost = 500 if kind == 'seal' else 300 * 2 ** len(locks)
-        available = self.observed_balance if balance is None else balance
-        if action.get('cost') != cost or cost > self.remaining or (available is not None and cost > available):
-            raise ValueError('Budget/cost mismatch')
-        self.spent += cost
-        self.pending = {**action, 'timestamp': datetime.now(timezone.utc).isoformat(), 'day': self.day,
-                        'balance_before': available, 'before': fingerprint(card)}
-        self.entries.append(dict(self.pending))
-        return dict(self.pending)
-
-    def reconcile(self, balance_after, *, resolved=False):
-        balance_after = int(balance_after)
-        if balance_after < 0:
-            raise ValueError('Invalid balance')
-        self.observed_balance = balance_after
-        if self.pending and self.pending.get('balance_before') is not None:
-            actual_spend = max(0, self.pending['balance_before'] - balance_after)
-            excess = max(0, actual_spend - self.pending['cost'])
-            accounted = self.pending.get('excess_accounted', 0)
-            self.spent += max(0, excess - accounted)
-            self.pending['excess_accounted'] = max(accounted, excess)
-        if resolved:
-            self.pending = None
-
-    def to_dict(self):
-        return {**self.__dict__, 'protected_ids': sorted(str(i) for i in self.protected_ids),
-                'protected_fingerprints': {k: list(v) for k, v in self.protected_fingerprints.items()}}
-
-    @classmethod
-    def from_dict(cls, value):
-        data = dict(value)
-        data['protected_ids'] = set(data.get('protected_ids', []))
-        data['protected_fingerprints'] = {k: tuple(v) for k, v in data.get('protected_fingerprints', {}).items()}
-        return cls(**data)
 
 
 # ==========================================
@@ -1842,6 +1658,36 @@ def reroll_card_from_response(response, cid):
             'battle_crit_chance': parsed['crit_chance'], 'battle_seal_id': canonical_card(api).get('battle_seal_id')}
 
 
+def in_cup_hours(bot):
+    return 19 <= bot._msk_now().hour < 22
+
+
+def _update_goal_card(setting, cid, values):
+    """Change one card of a stored goal in a single step; returns the card, or None when it is gone."""
+    found = []
+
+    def change(goal):
+        for item in (goal or {}).get('cards') or []:
+            if int(item['card_user_id']) == int(cid):
+                item.update(values)
+                found.append(item)
+                return goal
+        return None
+
+    DataManager.update_setting(setting, change)
+    return found[0] if found else None
+
+
+def _finish_goal(setting):
+    """Switch a goal off once every card is done; True when this call did it."""
+    def change(goal):
+        cards = (goal or {}).get('cards') or []
+        done = goal and goal.get('active') and cards and all(c.get('status') in REROLL_DONE for c in cards)
+        return {**goal, 'active': False} if done else None
+
+    return DataManager.update_setting(setting, change) is not None
+
+
 def note_awaken_energy(left):
     """Remember how many awakenings are left, for the app's Awakening page."""
     DataManager.set_setting('awaken_energy', {'left': int(left), 'at': time.time()})
@@ -1904,14 +1750,7 @@ class AwakenRerollMixin:
 
     def _reroll_update(self, cid, **values):
         """Change one card in what is stored now: «Стоп» or a new list chosen in the app must not be overwritten."""
-        latest = DataManager.get_setting(REROLL_SETTING) or {}
-        cards = latest.get('cards') or []
-        for item in cards:
-            if int(item['card_user_id']) == int(cid):
-                item.update(values)
-                DataManager.set_setting(REROLL_SETTING, latest)
-                return item
-        return None
+        return _update_goal_card(REROLL_SETTING, cid, values)
 
     def _reroll_restore_deck(self):
         """Unawakening drops a card from the active deck: put the remembered deck back."""
@@ -1954,7 +1793,7 @@ class AwakenRerollMixin:
         rolls, energy, awaken_url, rolled_at = 0, None, None, None
         while rolls < budget and self._alive() and time.monotonic() < self._reroll_deadline:
             goal = self._reroll_still_wanted(cid)
-            if goal is None:
+            if goal is None or in_cup_hours(self):  # a series started before 19:00 must not hold up the cup
                 return rolls, True
             if card is not None and reroll_meets(card, goal):
                 self._reroll_update(cid, status='reached', result=card_stats(card))
@@ -2019,7 +1858,7 @@ class AwakenRerollMixin:
 
     def run_awaken_reroll(self, max_rolls=20, max_seconds=None):
         goal = DataManager.get_setting(REROLL_SETTING) or {}
-        if not goal.get('active') or 19 <= self._msk_now().hour < 22:  # never touch the deck during the cup
+        if not goal.get('active') or in_cup_hours(self):  # never touch the deck during the cup
             return 0
         _, root = self.management_page('/battle/unawaken', '.battle-unawaken')
         route = urljoin('https://mangabuff.ru', root.select_one('.card-filter-form[data-url]')['data-url'])
@@ -2037,9 +1876,7 @@ class AwakenRerollMixin:
                 if paused:
                     break
             latest = DataManager.get_setting(REROLL_SETTING) or {}
-            cards = latest.get('cards') or []
-            if latest.get('active') and cards and all(c.get('status') in REROLL_DONE for c in cards):
-                DataManager.set_setting(REROLL_SETTING, {**latest, 'active': False})
+            if _finish_goal(REROLL_SETTING):
                 self.log('🎲 Перебор пробуждения: все выбранные карты готовы.')
             elif rolls and latest.get('active') and self._reroll_out_of_energy:
                 self.log('🎲 Перебор пробуждения: энергия кончилась — продолжу, когда бои её накопят.')
@@ -2095,22 +1932,23 @@ class SealRerollMixin:
         return latest
 
     def _seal_update(self, cid, **values):
-        latest = DataManager.get_setting(SEAL_SETTING) or {}
-        for item in latest.get('cards') or []:
-            if int(item['card_user_id']) == int(cid):
-                item.update(values)
-                DataManager.set_setting(SEAL_SETTING, latest)
-                return item
-        return None
+        return _update_goal_card(SEAL_SETTING, cid, values)
+
+    def _seal_spend(self, cost):
+        DataManager.update_setting(SEAL_SETTING, lambda goal: {
+            **goal, 'spent': int(goal.get('spent') or 0) + cost} if goal else None)
 
     def run_seal_reroll(self, max_rolls=40):
         goal = DataManager.get_setting(SEAL_SETTING) or {}
-        if not goal.get('active') or 19 <= self._msk_now().hour < 22:
+        if not goal.get('active') or in_cup_hours(self):
             return 0
         _, root = self.management_page('/battle/reroll', '.battle-reroll')
         seal_url, card_url = root['data-reroll-seal-url'], root['data-reroll-card-url']
         essence = _digits(root.select_one('[data-reroll-essence]').get_text())
         note_essence(essence)
+        pending = self.management_state().get('seal_pending')
+        if isinstance(pending, dict) and essence < pending['essence']:
+            self._seal_spend(SEAL_REROLL_COST)  # charged, but the answer never came: it still counts for the limit
         self.management_save({'seal_pending': None})
         rolls = 0
         for item in goal.get('cards') or []:
@@ -2132,7 +1970,7 @@ class SealRerollMixin:
             rolled_at, paused = None, False
             while rolls < max_rolls and self._alive():
                 latest = self._seal_wanted(cid)
-                if latest is None:
+                if latest is None or in_cup_hours(self):
                     return rolls
                 seal = seal_id((card.get('seal') or {}).get('name')) if isinstance(card.get('seal'), dict) \
                     else card.get('battle_seal_id')
@@ -2155,7 +1993,7 @@ class SealRerollMixin:
                     if self._seal_wanted(cid) is None:
                         return rolls
                     time.sleep(0.25)
-                self.management_save({'seal_pending': cid})
+                self.management_save({'seal_pending': {'card': cid, 'essence': essence}})
                 try:
                     response = self.management_post(seal_url, {'card_user_id': cid}, mutation=True,
                                                     before_send=lambda: self._seal_wanted(cid) is not None)
@@ -2184,18 +2022,14 @@ class SealRerollMixin:
                 new_seal = seal_id((new.get('seal') or {}).get('name'))
                 item = self._seal_update(cid, attempts=int(item.get('attempts') or 0) + 1, status='running',
                                          history=(item.get('history') or [])[-29:] + [new_seal]) or item
-                spent = int((DataManager.get_setting(SEAL_SETTING) or {}).get('spent') or 0) + cost
-                DataManager.set_setting(SEAL_SETTING, {**(DataManager.get_setting(SEAL_SETTING) or {}), 'spent': spent})
+                self._seal_spend(cost)
                 self.log(f"🔮 Перековка печати «{item['name']}» #{item['attempts']}: "
                          f"{SEAL_INFO.get(new_seal, ('?',))[0]} (эссенции осталось {essence})")
             else:
                 paused = True
             if paused:
                 break
-        latest = DataManager.get_setting(SEAL_SETTING) or {}
-        cards = latest.get('cards') or []
-        if latest.get('active') and cards and all(c.get('status') in REROLL_DONE for c in cards):
-            DataManager.set_setting(SEAL_SETTING, {**latest, 'active': False})
+        if _finish_goal(SEAL_SETTING):
             self.log('🔮 Перековка печати: все выбранные карты готовы.')
         return rolls
 
@@ -2380,7 +2214,7 @@ class ArenaManagementMixin:
         buff_code = None
         buff_ranking = []
         buff_options, active_buff = owned_buff_options(home)
-        cup_time = 19 <= self._msk_now().hour < 22
+        cup_time = in_cup_hours(self)
         if supported_definitions(battles):
             meta = self.refresh_arena_meta(banned)
             manual = DataManager.load_json(os.path.join(BASE_DIR, 'manual_arena_history.json')).get('battles', [])
@@ -2561,134 +2395,6 @@ class ArenaManagementMixin:
             self._arena_inventory = cards
             self.log(f'✦ Пробуждена карта #{cid}: ATK {card["battle_attack"]}, HP {card["battle_health"]}, CR {card["battle_crit_chance"]}%.')
         return done
-
-    def run_reroll_research(self, max_rolls=11, budget=None, plans=None):
-        """Explicit research only. Never called by the ordinary daemon scheduler."""
-        soup, root = self.management_page('/battle/reroll', '.battle-reroll')
-        balance_el = root.select_one('[data-reroll-essence]')
-        if balance_el is None:
-            raise ValueError('Unknown essence balance')
-        balance = int(re.sub(r'\D', '', balance_el.get_text()))
-        _, decks = self.management_page('/battle/decks', '.battle-decks')
-        active = decks.select_one('.battle-decks__deck--active')
-        current = [int(i['data-card-user-id']) for i in active.select('img[data-card-user-id]')] if active else []
-        if len(current) != 4:
-            raise ValueError('Confirm current deck before research')
-        cards = self.load_arena_inventory(decks.select_one('.card-filter-form[data-url]'))
-        state = self.management_state()
-        protected = self.protect_arena_cards(cards, current, state.get('best_ids', []))
-        self.management_save({'inventory': cards, 'inventory_at': time.time()})
-        canonical = [canonical_card(c) for c in cards]
-        weak = choose_test_card(canonical, protected)
-        if weak is None:
-            return {'rolls': 0, 'reason': 'no_safe_test_copy'}
-        cid = int(weak['card_user_id'])
-        stored = DataManager.load_json(RESEARCH_FILE)
-        if stored.get('ledger', {}).get('pending'):
-            raise ValueError('Unresolved earlier research mutation')
-        ledger = TestLedger(budget=min(balance, int(budget if budget is not None else balance)))
-        ledger.shield([c for c in canonical if int(c['id']) in protected])
-        ledger.observed_balance = balance
-        samples = stored.get('samples', [])
-        plans = plans or [('stats', []), ('stats', []), ('stats', []), ('stats', ['attack']), ('stats', ['health']),
-               ('stats', ['crit_chance']), ('stats', ['attack', 'health']), ('stats', ['attack', 'crit_chance']),
-               ('stats', ['health', 'crit_chance']), ('seal', []), ('seal', [])]
-        original = next(c for c in cards if int(c['id']) == cid)
-        response = self.management_post(root['data-reroll-card-url'], {'card_user_id': cid})
-        api = dict(response['card'], card_user_id=cid)
-        working = canonical_card(api)
-        if fingerprint(working) != fingerprint(canonical_card(original)):
-            raise ValueError('Test copy changed after inventory scan; refusing roll')
-        results = []
-        for kind, locks in plans[:max_rolls]:
-            if not self._alive() or cid in protected:
-                break
-            cost = 500 if kind == 'seal' else 300 * 2 ** len(locks)
-            if cost > ledger.remaining or cost > balance:
-                break
-            action = {'type': kind, 'card_user_id': str(cid), 'locked_stats': locks, 'cost': cost, 'rationale': 'bounded research of replacement and lock mechanics on a weak copy'}
-            before = parse_roll_card(working)
-            ledger.reserve(action, working, balance)
-            DataManager.save_json(RESEARCH_FILE, {'ledger': ledger.to_dict(), 'samples': samples, 'test_copy': cid, 'pending_response': None})
-            if json.dumps(DataManager.load_json(RESEARCH_FILE).get('ledger', {}).get('pending'), sort_keys=True) != json.dumps(ledger.to_dict()['pending'], sort_keys=True):
-                raise ValueError('Research reservation not persisted; refusing mutation')
-            payload = {'card_user_id': cid}
-            payload.update({f'locked_stats[{i}]': key for i, key in enumerate(locks)})
-            endpoint = root['data-reroll-' + kind + '-url']
-            result = self.management_post(endpoint, payload, mutation=True)
-            DataManager.save_json(RESEARCH_FILE, {'pending_response': {'essence': result.get('essence'), 'card': result.get('card')}})
-            verified = self.management_post(root['data-reroll-card-url'], {'card_user_id': cid})
-            working = canonical_card(dict(verified['card'], card_user_id=cid))
-            after = parse_roll_card(working)
-            if any(after[key] != before[key] for key in locks):
-                raise ValueError('Server failed to preserve locked stat')
-            if result.get('essence') is not None:
-                balance = int(re.sub(r'\s', '', str(result['essence'])))
-            else:
-                _, fresh_root = self.management_page('/battle/reroll', '.battle-reroll')
-                balance = int(re.sub(r'\D', '', fresh_root.select_one('[data-reroll-essence]').get_text()))
-            ledger.reconcile(balance, resolved=True)
-            updated = inventory_from_api_card(working, original)
-            original = updated
-            cards = [c for c in cards if int(c['id']) != cid] + [updated]
-            newly = protected_card_ids(cards, state.get('best_ids', []), state.get('best_ids', []), bench_size=24, per_seal=3)
-            protected.update(newly)
-            sample = {'type': kind, 'locked_stats': locks, 'card': working, 'before': before, 'cost': cost, 'at': time.time()}
-            samples.append(sample)
-            samples = samples[-500:]
-            ledger.protected_ids.update(str(i) for i in protected)
-            ledger.shield([canonical_card(c) for c in cards if int(c['id']) in protected and str(c['id']) not in ledger.protected_fingerprints])
-            DataManager.save_json(RESEARCH_FILE, {'ledger': ledger.to_dict(), 'samples': samples, 'test_copy': cid, 'pending_response': None})
-            self.management_save({'inventory': cards, 'inventory_at': 0, 'protected_ids': sorted(protected)})
-            results.append({'type': kind, 'locks': locks, 'cost': cost, 'after': after})
-            self.log(f'🧪 Перековка: слабый экземпляр #{cid}, {kind}, локов {len(locks)}, потрачено {cost}.')
-            if cid in protected:
-                self.protect_arena_cards(cards, state.get('best_ids', []), state.get('best_ids', []))
-                self.log('🔒 Тестовая карта стала перспективной — роллы остановлены, карта защищена.')
-                weak = choose_test_card([canonical_card(c) for c in cards], protected)
-                if weak is None:
-                    break
-                cid = int(weak['card_user_id'])
-                original = next(c for c in cards if int(c['id']) == cid)
-                response = self.management_post(root['data-reroll-card-url'], {'card_user_id': cid})
-                working = canonical_card(dict(response['card'], card_user_id=cid))
-                if fingerprint(working) != fingerprint(canonical_card(original)):
-                    raise ValueError('Next test copy changed; refusing roll')
-        fresh = self.load_arena_inventory(root.select_one('.card-filter-form[data-url]'))
-        ledger.assert_protected_unchanged([canonical_card(c) for c in fresh if str(c['id']) in ledger.protected_fingerprints])
-        self.management_save({'inventory': fresh, 'inventory_at': 0})
-        return {'rolls': len(results), 'copy_id': cid, 'spent': ledger.spent, 'balance': balance, 'protected_unchanged': True, 'results': results}
-
-    def reconcile_research_pending(self, confirmed_balance_after=None):
-        stored = DataManager.load_json(RESEARCH_FILE)
-        ledger = TestLedger.from_dict(stored.get('ledger', {}))
-        pending = ledger.pending
-        if not pending:
-            return False
-        _, root = self.management_page('/battle/reroll', '.battle-reroll')
-        balance = int(re.sub(r'\D', '', root.select_one('[data-reroll-essence]').get_text()))
-        receipt = (stored.get('pending_response') or {}).get('essence')
-        charged_balance = int(re.sub(r'\s', '', str(receipt))) if receipt is not None else (balance if confirmed_balance_after is None else int(confirmed_balance_after))
-        if charged_balance != pending['balance_before'] - pending['cost']:
-            raise ValueError('Ambiguous research charge; refusing another roll')
-        cid = int(pending['card_user_id'])
-        response = self.management_post(root['data-reroll-card-url'], {'card_user_id': cid})
-        working = canonical_card(dict(response['card'], card_user_id=cid))
-        after = parse_roll_card(working)
-        for key in pending.get('locked_stats', []):
-            if after[key] != pending['before'][('attack', 'health', 'crit_chance').index(key)]:
-                raise ValueError('Recovered roll changed locked stat')
-        fresh = self.load_arena_inventory(root.select_one('.card-filter-form[data-url]'))
-        ledger.assert_protected_unchanged([canonical_card(c) for c in fresh if str(c['id']) in ledger.protected_fingerprints])
-        ledger.reconcile(charged_balance, resolved=True)
-        ledger.observed_balance = balance
-        samples = stored.get('samples', []) + [{'type': pending['type'], 'locked_stats': pending.get('locked_stats', []), 'card': working, 'cost': pending['cost'], 'recovered': True, 'at': time.time()}]
-        DataManager.save_json(RESEARCH_FILE, {'ledger': ledger.to_dict(), 'samples': samples[-500:], 'pending_response': None})
-        self.management_save({'inventory': fresh, 'inventory_at': time.time()})
-        self.protect_arena_cards(fresh, self.management_state().get('best_ids', []), self.management_state().get('best_ids', []))
-        self.log(f'🧪 Подтверждён ранее выполненный ролл #{cid}: {pending["cost"]} эссенции; повтор не отправлялся.')
-        return True
-
 
 # ==========================================
 # ARENA AUTOMATION MIXIN

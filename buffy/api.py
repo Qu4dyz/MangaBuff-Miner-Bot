@@ -463,14 +463,13 @@ class BuffyApi:
             return {"ok": False, "error": "Нечего продолжать"}
         if max_essence is not None:
             goal = {**goal, "max_essence": max(0, int(float(max_essence or 0)))}
-        DataManager.set_setting("seal_reroll", {**goal, "active": True})
+        DataManager.update_setting("seal_reroll", lambda now: {
+            **(now or goal), "max_essence": goal.get("max_essence"), "active": True})
         started = self.run_module("seals")
         return {"ok": True, "queued": started.get("queued"), "warning": None if started.get("ok") else started.get("error")}
 
     def seal_stop(self):
-        goal = DataManager.get_setting("seal_reroll")
-        if goal:
-            DataManager.set_setting("seal_reroll", {**goal, "active": False})
+        DataManager.update_setting("seal_reroll", lambda goal: {**goal, "active": False} if goal else None)
         return {"ok": True}
 
     def reroll_owned(self):
@@ -516,14 +515,13 @@ class BuffyApi:
         goal = DataManager.get_setting("awaken_reroll")
         if not goal or not goal.get("cards"):
             return {"ok": False, "error": "Нечего продолжать — начни новый перебор"}
-        DataManager.set_setting("awaken_reroll", {**goal, "active": True})
+        DataManager.update_setting("awaken_reroll", lambda now: {**(now or goal), "active": True})
         started = self.run_module("awaken")
         return {"ok": True, "queued": started.get("queued"), "warning": None if started.get("ok") else started.get("error")}
 
     def reroll_set_mins(self, goal):
         """New minimums for the cards already chosen; a card that now passes is kept on the next check."""
-        current = DataManager.get_setting("awaken_reroll")
-        if not current:
+        if not DataManager.get_setting("awaken_reroll"):
             return {"ok": False, "error": "Перебор не найден"}
         try:
             mins = {k: max(0, int(float((goal or {}).get(k) or 0))) for k in ("min_attack", "min_health", "min_crit")}
@@ -532,9 +530,10 @@ class BuffyApi:
         if not any(mins.values()):
             return {"ok": False, "error": "Укажи хотя бы один минимум"}
         # A finished card whose result no longer passes goes back into the queue
-        cards = [dict(c, status="waiting") if c.get("status") == "reached" and not _passes(c.get("result"), mins) else c
-                 for c in current.get("cards") or []]
-        DataManager.set_setting("awaken_reroll", {**current, **mins, "cards": cards})
+        current = DataManager.update_setting("awaken_reroll", lambda now: {**(now or {}), **mins, "cards": [
+            dict(c, status="waiting") if c.get("status") == "reached" and not _passes(c.get("result"), mins) else c
+            for c in (now or {}).get("cards") or []]})
+        cards = current["cards"]
         self._log(f"🎲 Перебор пробуждения: новые минимумы — атака {mins['min_attack']}, HP {mins['min_health']}, "
                   f"крит {mins['min_crit']}%.")
         left = any(c.get("status") not in ("reached", "missing", "refused") for c in cards)
@@ -546,24 +545,26 @@ class BuffyApi:
     def reroll_keep(self, card_user_id, kind="stats"):
         """«Оставить как есть»: the card keeps its last roll and leaves the queue."""
         key = "seal_reroll" if kind == "seal" else "awaken_reroll"
-        goal = DataManager.get_setting(key)
-        if not goal:
+
+        def keep(goal):
+            if not goal:
+                return None
+            cards = []
+            for c in goal.get("cards") or []:
+                if int(c["card_user_id"]) == int(card_user_id) and c.get("history"):
+                    last = c["history"][-1]
+                    c = dict(c, status="reached", kept=True,
+                             result={"seal": last} if kind == "seal" else last)
+                cards.append(c)
+            left = any(c.get("status") not in ("reached", "missing", "refused") for c in cards)
+            return {**goal, "cards": cards, "active": bool(goal.get("active") and left)}
+
+        if DataManager.update_setting(key, keep) is None:
             return {"ok": False, "error": "Перебор не найден"}
-        cards = []
-        for c in goal.get("cards") or []:
-            if int(c["card_user_id"]) == int(card_user_id) and c.get("history"):
-                last = c["history"][-1]
-                c = dict(c, status="reached", kept=True,
-                         result={"seal": last} if kind == "seal" else last)
-            cards.append(c)
-        left = any(c.get("status") not in ("reached", "missing", "refused") for c in cards)
-        DataManager.set_setting(key, {**goal, "cards": cards, "active": bool(goal.get("active") and left)})
         return {"ok": True}
 
     def reroll_stop(self):
-        goal = DataManager.get_setting("awaken_reroll")
-        if goal:
-            DataManager.set_setting("awaken_reroll", {**goal, "active": False})
+        DataManager.update_setting("awaken_reroll", lambda goal: {**goal, "active": False} if goal else None)
         return {"ok": True}
 
     def logout(self):
@@ -592,11 +593,15 @@ class BuffyApi:
         if self._manual_bot is not None:
             self._manual_bot.stop()
         bot = self._bot
-        if bot is not None and self._status in ("running", "starting", "restarting"):
+        if self._status == "restarting":
+            # That bot hung and was dropped: nothing would ever turn "stopping" into "stopped"
+            if bot is not None:
+                bot.stop()
+            self._started_at = None
+            self._set_status("stopped")
+        elif bot is not None and self._status in ("running", "starting"):
             self._set_status("stopping")
             bot.stop()
-        elif self._status == "restarting":
-            self._set_status("stopped")
         return {"ok": True}
 
     # ------------------------------------------------------- one-off module runs
@@ -701,6 +706,11 @@ class BuffyApi:
     def _on_fatal(self, bot):
         """The daemon hung: drop that instance and start a fresh one shortly."""
         if bot is not self._bot:
+            return
+        if not self._want_running:  # hung while stopping: no restart is coming, so finish the stop here
+            bot.running = False
+            self._started_at = None
+            self._set_status("stopped")
             return
         self._log(f"♻️ Бот завис — перезапуск через {RESTART_DELAY_SEC} с.")
         self._set_status("restarting")

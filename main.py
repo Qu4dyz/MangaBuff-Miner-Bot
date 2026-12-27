@@ -18,6 +18,7 @@ from engine import MangaMinerBot
 def main():
     os.makedirs(BASE_DIR, exist_ok=True)
     load_dotenv()
+    DataManager.protect_saved_login()
 
     parser = argparse.ArgumentParser(description="MangaBuff Miner Bot")
     parser.add_argument("--cli", action="store_true", help="Run in CLI mode (single run)")
