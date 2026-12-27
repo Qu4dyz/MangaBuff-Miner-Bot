@@ -1821,7 +1821,8 @@ class AwakenRerollMixin:
                 try:
                     # Pairs, not {'card_user_ids[]': [cid]}: curl_cffi urlencodes a dict without doseq and sends "[cid]" (HTTP 422)
                     self.management_post(unawaken_url, [('card_user_ids[]', cid), ('confirmed', 1)], mutation=True,
-                                         before_send=lambda: self._reroll_still_wanted(cid) is not None)
+                                         before_send=lambda: self._reroll_still_wanted(cid) is not None
+                                         and not in_cup_hours(self))
                 except SendCancelled:  # «Остановить» came during the request spacing: the card stays as it is
                     self.management_save({'reroll_pending': None})
                     return rolls, True
@@ -1935,8 +1936,9 @@ class SealRerollMixin:
         return _update_goal_card(SEAL_SETTING, cid, values)
 
     def _seal_spend(self, cost):
-        DataManager.update_setting(SEAL_SETTING, lambda goal: {
-            **goal, 'spent': int(goal.get('spent') or 0) + cost} if goal else None)
+        # max: a refund must not go below zero when a new goal was started meanwhile
+        return DataManager.update_setting(SEAL_SETTING, lambda goal: {
+            **goal, 'spent': max(0, int(goal.get('spent') or 0) + cost)} if goal else None)
 
     def run_seal_reroll(self, max_rolls=40):
         goal = DataManager.get_setting(SEAL_SETTING) or {}
@@ -1946,10 +1948,6 @@ class SealRerollMixin:
         seal_url, card_url = root['data-reroll-seal-url'], root['data-reroll-card-url']
         essence = _digits(root.select_one('[data-reroll-essence]').get_text())
         note_essence(essence)
-        pending = self.management_state().get('seal_pending')
-        if isinstance(pending, dict) and essence < pending['essence']:
-            self._seal_spend(SEAL_REROLL_COST)  # charged, but the answer never came: it still counts for the limit
-        self.management_save({'seal_pending': None})
         rolls = 0
         for item in goal.get('cards') or []:
             if item.get('status') in REROLL_DONE:
@@ -1993,17 +1991,22 @@ class SealRerollMixin:
                     if self._seal_wanted(cid) is None:
                         return rolls
                     time.sleep(0.25)
-                self.management_save({'seal_pending': {'card': cid, 'essence': essence}})
+                # Counted before sending: when the answer is lost, the charge is already in this goal's limit
+                reserved = self._seal_spend(SEAL_REROLL_COST)
+                if not reserved or (DataManager.get_setting(SEAL_SETTING) or {}).get('spent') != reserved['spent']:
+                    raise OSError('Seal goal not persisted')
                 try:
                     response = self.management_post(seal_url, {'card_user_id': cid}, mutation=True,
-                                                    before_send=lambda: self._seal_wanted(cid) is not None)
+                                                    before_send=lambda: self._seal_wanted(cid) is not None
+                                                    and not in_cup_hours(self))
                 except SendCancelled:
-                    self.management_save({'seal_pending': None})
+                    self._seal_spend(-SEAL_REROLL_COST)
                     return rolls
                 except ValueError as e:
+                    if re.search(r'HTTP 4\d\d|rejected operation', str(e)):  # a clear no: nothing was charged
+                        self._seal_spend(-SEAL_REROLL_COST)
                     if 'HTTP 422' not in str(e):
                         raise
-                    self.management_save({'seal_pending': None})
                     reason = str(e).split(':', 1)[-1].strip() or 'сайт отказал'
                     self._seal_update(cid, status='refused', reason=reason[:160])
                     self.log(f"⚠️ Перековка печати: сайт не даёт перековать «{item['name']}» ({reason}) — пропускаю.")
@@ -2017,12 +2020,12 @@ class SealRerollMixin:
                 cost = _digits(response.get('cost') or SEAL_REROLL_COST)
                 essence = _digits(response.get('essence')) if response.get('essence') is not None else essence - cost
                 note_essence(essence)
-                self.management_save({'seal_pending': None})
                 card, rolls, rolled_at = new, rolls + 1, time.monotonic()
                 new_seal = seal_id((new.get('seal') or {}).get('name'))
                 item = self._seal_update(cid, attempts=int(item.get('attempts') or 0) + 1, status='running',
                                          history=(item.get('history') or [])[-29:] + [new_seal]) or item
-                self._seal_spend(cost)
+                if cost != SEAL_REROLL_COST:
+                    self._seal_spend(cost - SEAL_REROLL_COST)
                 self.log(f"🔮 Перековка печати «{item['name']}» #{item['attempts']}: "
                          f"{SEAL_INFO.get(new_seal, ('?',))[0]} (эссенции осталось {essence})")
             else:

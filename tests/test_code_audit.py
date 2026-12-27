@@ -194,7 +194,9 @@ class RerollLimitsTests(unittest.TestCase):
     def test_series_started_before_the_cup_stops_at_seven(self):
         forge = FakeForge(seal=2, rolls=[5, 4, 14])
         forge.on_send = lambda: setattr(forge, "hour", 19)
-        self.assertEqual(forge.run([14]), 1)
+        self.assertEqual(forge.run([14]), 0)  # 19:00 came while the request waited its turn
+        self.assertNotIn("seal", forge.calls)
+        self.assertEqual(forge.settings["seal_reroll"]["spent"], 0)
 
         site = FakeSite({CID: {"awake": True, "stats": (1, 1, 1), "rolls": []}}, energy=5, hour=19)
         site._reroll_deadline = float("inf")
@@ -204,10 +206,34 @@ class RerollLimitsTests(unittest.TestCase):
         self.assertNotIn("unawaken", site.calls)
 
     def test_charged_reforge_with_a_lost_answer_counts_for_the_limit(self):
-        forge = FakeForge(seal=2, rolls=[5, 4, 3], essence=4500)
-        forge.state["seal_pending"] = {"card": CID, "essence": 5000}
-        self.assertEqual(forge.run([14], max_essence=1000), 1)
-        self.assertEqual(forge.settings["seal_reroll"]["spent"], 1000)
+        forge = FakeForge(seal=2, rolls=[5, 4, 3])
+        forge.management_post, real = lambda *a, **kw: lost(*a, **kw), forge.management_post
+
+        def lost(url, data, mutation=False, before_send=None):
+            body = real(url, data, mutation, before_send)
+            if mutation:
+                raise requests.ConnectionError("answer lost")
+            return body
+        with self.assertRaises(requests.ConnectionError):
+            forge.run([14], max_essence=1000)
+        self.assertEqual(forge.settings["seal_reroll"]["spent"], 500)
+
+    def test_refused_reforge_is_not_counted(self):
+        forge = FakeForge(seal=2, rolls=[5])
+
+        def refuse():
+            raise ValueError("Arena API HTTP 422: нельзя")
+        forge.on_send = refuse
+        self.assertEqual(forge.run([14], max_essence=1000), 0)
+        self.assertEqual(forge.settings["seal_reroll"]["spent"], 0)
+
+    def test_new_minimums_keep_the_cards_when_settings_are_busy(self):
+        from buffy.api import BuffyApi
+        goal = {"active": True, "cards": [{"card_user_id": CID}]}
+        with patch("buffy.api.DataManager.get_setting", side_effect=[goal, None]), \
+                patch("buffy.api.DataManager.set_setting") as write:
+            self.assertFalse(BuffyApi.reroll_set_mins(object.__new__(BuffyApi), {"min_attack": 5})["ok"])
+        write.assert_not_called()
 
 
 if __name__ == "__main__":

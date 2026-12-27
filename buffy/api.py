@@ -530,9 +530,11 @@ class BuffyApi:
         if not any(mins.values()):
             return {"ok": False, "error": "Укажи хотя бы один минимум"}
         # A finished card whose result no longer passes goes back into the queue
-        current = DataManager.update_setting("awaken_reroll", lambda now: {**(now or {}), **mins, "cards": [
+        current = DataManager.update_setting("awaken_reroll", lambda now: now and {**now, **mins, "cards": [
             dict(c, status="waiting") if c.get("status") == "reached" and not _passes(c.get("result"), mins) else c
-            for c in (now or {}).get("cards") or []]})
+            for c in now.get("cards") or []]})
+        if not current:  # the settings file was busy: leave the stored cards alone
+            return {"ok": False, "error": "Настройки сейчас заняты — попробуй ещё раз"}
         cards = current["cards"]
         self._log(f"🎲 Перебор пробуждения: новые минимумы — атака {mins['min_attack']}, HP {mins['min_health']}, "
                   f"крит {mins['min_crit']}%.")

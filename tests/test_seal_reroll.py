@@ -106,7 +106,7 @@ class SealRerollTests(unittest.TestCase):
         forge.on_send = stop
         self.assertEqual(forge.run([14]), 1)
         self.assertEqual(forge.seal, 5)
-        self.assertIsNone(forge.state.get('seal_pending'))
+        self.assertEqual(forge.settings['seal_reroll']['spent'], 500)  # the unsent one is not counted
 
     def test_quiet_during_the_cup(self):
         forge = FakeForge(seal=2, rolls=[14], hour=20)
