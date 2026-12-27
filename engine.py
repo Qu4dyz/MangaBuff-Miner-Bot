@@ -34,7 +34,7 @@ import random
 import threading
 import time
 from tg_notifier import MONTHS, get_notifier
-from arena import ArenaAutomationMixin, replay_from_html, save_observation
+from arena import ArenaAutomationMixin, card_barred_response, replay_from_html, save_observation
 from club import ClubAutomationMixin
 from newyear import NewYearEventMixin
 from seasonal import HalloweenEventMixin, SeasonalWatchMixin, SiteWatchMixin, event_enabled
@@ -3575,6 +3575,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                     return self.start_battle()
                 return None
 
+            if card_barred_response(res):
+                return "CARD_BARRED"
             if res.status_code in (400, 422):
                 return None
 
@@ -3797,6 +3799,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 print("Out of battle energy.")
                 break
             elif match_url == "CAPTCHA":
+                break
+            elif match_url == "CARD_BARRED":
+                self.log('🚫 Арена: в колоде карта, которую сайт не пускает в бой до конца недели после обмена.'
+                         + ('' if DataManager.get_setting('arena_auto_optimize', True) else
+                            ' Подбор колоды выключен — замени её вручную.'))
                 break
             elif not match_url:
                 print("Matchmaking transient — backing off 25s, will retry.")

@@ -135,6 +135,24 @@ def post_once(session, url, before_send=None, **kwargs):
     return session.post(url, **kwargs)
 
 
+def card_barred_response(response):
+    """The site refuses the fight: a card received in a trade cannot fight until the week ends."""
+    if response.status_code != 422:
+        return False
+    try:
+        return 'карту нельзя использовать в боях' in str(response.json().get('message', '')).lower()
+    except (ValueError, AttributeError):
+        return False
+
+
+def blocked_until(card):
+    """When a card received in a trade may fight again, as the site says (unix time); 0 = no such limit."""
+    try:
+        return datetime.fromisoformat(card['battle_blocked_until']).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
 def safe_url(value):
     url = urljoin(ORIGIN, str(value or ''))
     parsed = urlparse(url)
@@ -2225,7 +2243,8 @@ class ArenaManagementMixin:
         for page in range(1, max_pages + 1):
             if not self._alive():
                 raise RuntimeError('module aborted')
-            data = self.management_post(url, {'is_battle': awake, 'per_page': 70, 'page': page})
+            # is_trade: the same list, plus each card's battle block with the date a traded card may fight from
+            data = self.management_post(url, {'is_battle': awake, 'per_page': 70, 'page': page, 'is_trade': 1})
             batch = data.get('data')
             if not isinstance(batch, list):
                 raise ValueError('Inventory shape changed')
@@ -2233,6 +2252,8 @@ class ArenaManagementMixin:
             if ids and ids in seen:
                 raise ValueError('Repeated inventory page')
             seen.add(ids)
+            for c in batch:
+                c['battle_blocked_until'] = (c.pop('battle', None) or {}).get('battle_blocked_until')
             rows.extend(batch)
             if not data.get('next_page_url'):
                 return rows
@@ -2349,6 +2370,11 @@ class ArenaManagementMixin:
         cards = self.load_arena_inventory(form)
         self.management_save({'inventory': cards, 'inventory_at': time.time()})
         protected = self.protect_arena_cards(cards, current, current)
+        barred = {int(c['id']) for c in cards if blocked_until(c) > time.time()}
+        for c in cards:
+            if int(c['id']) in barred & set(current):
+                when = datetime.fromtimestamp(blocked_until(c), timezone(timedelta(hours=3)))
+                self.log(f"🚫 Арена: «{c.get('card_name')}» после обмена закрыта для боёв до {when:%d.%m %H:%M} МСК — подбираю замену.")
         battles = recent_battles(load_observations(os.path.join(BASE_DIR, 'arena_observations.json')))
         result = None
         buff_code = None
@@ -2383,6 +2409,9 @@ class ArenaManagementMixin:
 
             opponents = [entry for entry in opponents if currently_legal_opponent(entry)]
             normalized = normalized_owned(cards, battles, energy)
+            for c in normalized:
+                if c['id'] in barred:
+                    c['in_trade'] = True  # not for the deck, the same as a card on its way out
             if cup_time:
                 # Cup fights spend no energy: the arena drains the best cards right before 19:00
                 energy = None
@@ -2407,9 +2436,16 @@ class ArenaManagementMixin:
                         rules=dict(rules, own_buff=buff_code), energy_map=energy, cancelled=self._module_cancelled, budget_seconds=20)
         if result is None:
             byid = {int(c['id']): c for c in cards}
-            if any(cid not in byid or int(byid[cid].get('battle_seal_id') or 0) == banned for cid in current):
-                return False
             chosen = current
+            if barred & set(current):
+                # Benched cards known to be tired would only make the arena wait; the cup spends no energy
+                tired = set() if cup_time else {i for i, e in (energy or {}).items() if e < ENERGY_TO_FIGHT} - set(current)
+                chosen = legal_replacement(current, cards, banned, barred | tired)
+                if chosen is None:
+                    self.log('⚠️ Арена: некем заменить карту, закрытую для боёв после обмена — бои отложены.')
+                    return False
+            elif any(cid not in byid or int(byid[cid].get('battle_seal_id') or 0) == banned for cid in current):
+                return False
             diagnostics = {'reason': 'no_valid_model_keep_current'}
         else:
             chosen, diagnostics = result
@@ -2657,8 +2693,8 @@ class ArenaManagementMixin:
 # ==========================================
 # ARENA AUTOMATION MIXIN
 # ==========================================
-def legal_replacement(current_ids, cards, banned_id):
-    """Keep legal slots; replace banned ones, with unique copy and base card IDs."""
+def legal_replacement(current_ids, cards, banned_id, barred=()):
+    """Keep legal slots; replace banned seals and barred cards, with unique copy and base card IDs."""
     known = {int(c['id']): c for c in cards if c.get('id') and c.get('card_id')}
     if len(current_ids) != 4 or any(i not in known for i in current_ids):
         return None
@@ -2667,7 +2703,7 @@ def legal_replacement(current_ids, cards, banned_id):
     base = set()
     for index, cid in enumerate(current_ids):
         c = known[cid]
-        if int(c.get('battle_seal_id') or 0) == banned_id:
+        if int(c.get('battle_seal_id') or 0) == banned_id or cid in barred:
             continue
         if int(c.get('in_trade') or 0) or arena_score(c) <= 0:
             return None
@@ -2675,7 +2711,7 @@ def legal_replacement(current_ids, cards, banned_id):
         used.add(cid)
         base.add(int(c['card_id']))
     eligible = sorted((c for c in known.values()
-                     if int(c.get('battle_seal_id') or 0) != banned_id
+                     if int(c.get('battle_seal_id') or 0) != banned_id and int(c['id']) not in barred
                      and not int(c.get('in_trade') or 0) and arena_score(c) > 0),
                     key=lambda c: (arena_score(c), int(c['id'])), reverse=True)
     for index, cid in enumerate(chosen):

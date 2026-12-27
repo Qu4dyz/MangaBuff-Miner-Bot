@@ -73,6 +73,8 @@ def main():
     if args.status:
         bot.check_status_only()
     elif args.daemon:
+        import tg_log
+        tg_log.start()
         bot.run_daemon()
     else:
         bot.run()
