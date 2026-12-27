@@ -1949,6 +1949,11 @@ class SealRerollMixin:
         essence = _digits(root.select_one('[data-reroll-essence]').get_text())
         note_essence(essence)
         rolls = 0
+
+        def still_reserved(spent):  # a goal started meanwhile begins from zero and has not paid for this reforge
+            latest = self._seal_wanted(cid)
+            return latest is not None and int(latest.get('spent') or 0) >= spent and not in_cup_hours(self)
+
         for item in goal.get('cards') or []:
             if item.get('status') in REROLL_DONE:
                 continue
@@ -1997,8 +2002,7 @@ class SealRerollMixin:
                     raise OSError('Seal goal not persisted')
                 try:
                     response = self.management_post(seal_url, {'card_user_id': cid}, mutation=True,
-                                                    before_send=lambda: self._seal_wanted(cid) is not None
-                                                    and not in_cup_hours(self))
+                                                    before_send=lambda: still_reserved(reserved['spent']))
                 except SendCancelled:
                     self._seal_spend(-SEAL_REROLL_COST)
                     return rolls

@@ -218,6 +218,13 @@ class RerollLimitsTests(unittest.TestCase):
             forge.run([14], max_essence=1000)
         self.assertEqual(forge.settings["seal_reroll"]["spent"], 500)
 
+    def test_goal_started_meanwhile_gets_no_free_reforge(self):
+        forge = FakeForge(seal=2, rolls=[5])
+        forge.on_send = lambda: forge.settings.update(seal_reroll={**forge.settings["seal_reroll"], "spent": 0})
+        self.assertEqual(forge.run([14], max_essence=500), 0)
+        self.assertNotIn("seal", forge.calls)
+        self.assertEqual(forge.settings["seal_reroll"]["spent"], 0)
+
     def test_refused_reforge_is_not_counted(self):
         forge = FakeForge(seal=2, rolls=[5])
 
