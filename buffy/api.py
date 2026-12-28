@@ -50,6 +50,7 @@ SETTINGS = {
     "login_streak_restore": False,  # spends 70 diamonds per missed day
     "comments_enabled": False,  # the site rules call "thanks" comments spam (1-7 day ban)
     "seasonal_watch_enabled": True,
+    "notifs_cleaner_enabled": False,  # marks card, scroll and finished-trade notifications on the site as read
     "newyear_event_enabled": False,  # plays the New Year event's free games on the account
     # telegram
     "tg_enabled": False,

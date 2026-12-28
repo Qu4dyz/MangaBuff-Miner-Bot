@@ -494,6 +494,7 @@ class TelegramNotifier:
         receive_photos=None,
         give_photos=None,
         wait=False,
+        verdict=None,
     ):
         """
         Notify about a trade offer with clear visual separation:
@@ -516,6 +517,8 @@ class TelegramNotifier:
         if give_cards:
             cards_str = "\n• " + "\n• ".join(escape(str(card)) for card in give_cards)
             header += f"📤 <b>Вы отдадите ({len(give_cards)}):</b>{cards_str}\n"
+        if verdict:
+            header += f"⚖️ <b>{escape(verdict)}</b>\n"
         header += f'🔗 <a href="https://mangabuff.ru/trades/{trade_id}">Открыть обмен на сайте</a>'
 
         # Always send text first so sides stay readable even without photos

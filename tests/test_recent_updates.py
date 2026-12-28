@@ -24,7 +24,7 @@ def rank(tier='Платина', index=3, division='Платина 4'):
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
-        self.settings = {}
+        self.settings = {'notifs_cleaner_enabled': True}  # off by default
         self.get = patch('data_management.DataManager.get_setting', side_effect=lambda key, default=None: copy.deepcopy(self.settings.get(key, default)))
         self.put = patch('data_management.DataManager.set_setting', side_effect=lambda key, value: self.settings.update({key: copy.deepcopy(value)}))
         self.get.start()

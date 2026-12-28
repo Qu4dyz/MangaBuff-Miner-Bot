@@ -111,7 +111,7 @@ Google sometimes blocks sign-in inside apps. Use "Забыли пароль?" on
 
 ## 📲 Telegram
 
-Buffy sends card drops with images, scrolls and rare finds, trade offers with a link, club card requests, tower, ads, mine and arena summaries, and alerts when sign-in fails, the site is down or an event starts. 🌙 **Night mode** (23:00–08:00 MSK) mutes everything and skips reports; 🔕 **Always silent** keeps sound only for the most urgent messages.
+Buffy sends card drops with images, scrolls and rare finds, trade offers with recent card prices and a link, club card requests, tower, ads, mine and arena summaries, and alerts when sign-in fails, the site is down or an event starts. 🌙 **Night mode** (23:00–08:00 MSK) mutes everything and skips reports; 🔕 **Always silent** keeps sound only for the most urgent messages.
 
 ## 🖥️ The app
 

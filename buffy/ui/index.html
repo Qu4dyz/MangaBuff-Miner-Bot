@@ -879,6 +879,10 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
               <label class="switch"><input type="checkbox" data-setting="app_start_bot_on_launch"><span></span></label>
             </div>
             <div class="setting">
+              <div class="txt"><b>Убирать лишние уведомления на сайте</b><span>Buffy сам отметит прочитанными уведомления о картах, свитках, башне и обменах, о которых уже написал в Telegram. Новые главы и комментарии не трогает</span></div>
+              <label class="switch"><input type="checkbox" data-setting="notifs_cleaner_enabled"><span></span></label>
+            </div>
+            <div class="setting">
               <div class="txt"><b>Крестик окна</b><span>Что делать, когда закрываешь окно</span></div>
               <div class="seg" data-choice="app_close_action">
                 <button data-value="ask">Спрашивать</button>
@@ -1158,7 +1162,7 @@ function mockApi() {
     cover: "https://mangabuff.ru/img/covers/54.jpg", cover_video: "https://mangabuff.ru/img/covers/54.mp4" };
   let status = "stopped", seq = 0, logs = [], onboarded = false, manual = {}, settings = {
     battles_enabled: true, arena_cup_enabled: true, tower_enabled: true, reading_enabled: true,
-    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, newyear_event_enabled: false, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
+    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, notifs_cleaner_enabled: false, newyear_event_enabled: false, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
     tg_enabled: false, tg_token: "", tg_chat_id: "", tg_night_mode: true, tg_silent_all: false,
     proxy: "", app_start_bot_on_launch: true, app_close_action: "ask", app_auto_update: true, autostart_windows: false,
   };

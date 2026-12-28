@@ -38,6 +38,7 @@ from tg_notifier import MONTHS, get_notifier
 from arena import ArenaAutomationMixin, card_barred_response, replay_from_html, save_observation
 from club import ClubAutomationMixin
 from newyear import NewYearEventMixin
+from trade_value import trade_values, value_text, verdict
 from seasonal import HalloweenEventMixin, SeasonalWatchMixin, SiteWatchMixin, event_enabled
 
 
@@ -1230,8 +1231,12 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
             recv_list = pdata.get("receive_cards", []) or []
             give_list = pdata.get("give_cards", []) or []
-            recv_cards = [_card_label(c) for c in recv_list]
-            give_cards = [_card_label(c) for c in give_list]
+            values = trade_values(session, recv_list + give_list)
+
+            def _priced(c):
+                return _card_label(c) + (value_text(values[c["id"]]) if c.get("id") in values else "")
+            recv_cards = [_priced(c) for c in recv_list]
+            give_cards = [_priced(c) for c in give_list]
             recv_photos = [p for p in (_download_card_image(c) for c in recv_list) if p]
             give_photos = [p for p in (_download_card_image(c) for c in give_list) if p]
             if (recv_list and not recv_photos) or (give_list and not give_photos):
@@ -1242,6 +1247,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             delivered, detail = self.notifier.notify_trade_offer(
                 tid, user_name, recv_cards, give_cards,
                 receive_photos=recv_photos, give_photos=give_photos, wait=True,
+                verdict=verdict(values, recv_list, give_list),
             )
             if not delivered:
                 self.log(f"⚠️ Обмен #{tid}: Telegram не доставлен: {detail}")
@@ -1489,7 +1495,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         Mark as read: card drops, sharpening scrolls, promo banners, club rewards, and trade offers.
         Leaves manga chapter alerts and user comments strictly UNREAD.
         """
-        if not DataManager.get_setting("notifs_cleaner_enabled", True):
+        if not DataManager.get_setting("notifs_cleaner_enabled", False):
             return 0
 
         try:
