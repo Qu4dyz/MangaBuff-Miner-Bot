@@ -417,6 +417,8 @@ textarea.input { resize: vertical; min-height: 110px; font: inherit; color: inhe
 .setting .txt { flex: 1; }
 .setting .txt b { display: block; font-weight: 600; }
 .setting .txt span { color: var(--muted); font-size: 13px; }
+.sub-checks { display: grid; gap: 10px; padding: 0 0 16px 14px; }
+.setting:has(input[data-setting="notifs_cleaner_enabled"]:not(:checked)) + .sub-checks { display: none; }
 .steps { margin: 0 0 16px; padding: 0; list-style: none; counter-reset: s; }
 .steps li { counter-increment: s; display: flex; gap: 12px; margin-bottom: 10px; color: var(--muted); }
 .steps li::before { content: counter(s); flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; background: var(--accent); }
@@ -879,8 +881,15 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
               <label class="switch"><input type="checkbox" data-setting="app_start_bot_on_launch"><span></span></label>
             </div>
             <div class="setting">
-              <div class="txt"><b>Убирать лишние уведомления на сайте</b><span>Buffy сам отметит прочитанными уведомления о картах, свитках, башне и обменах, о которых уже написал в Telegram. Новые главы и комментарии не трогает</span></div>
+              <div class="txt"><b>Убирать лишние уведомления на сайте</b><span>Buffy сам отметит их прочитанными. Новые главы и комментарии не трогает никогда</span></div>
               <label class="switch"><input type="checkbox" data-setting="notifs_cleaner_enabled"><span></span></label>
+            </div>
+            <div class="sub-checks">
+              <label class="check"><input type="checkbox" data-setting="notifs_clean_cards"> Новые карты</label>
+              <label class="check"><input type="checkbox" data-setting="notifs_clean_scrolls"> Свитки и заточка</label>
+              <label class="check"><input type="checkbox" data-setting="notifs_clean_club"> Награды клуба</label>
+              <label class="check"><input type="checkbox" data-setting="notifs_clean_tower"> Башня: экспедиция завершена</label>
+              <label class="check"><input type="checkbox" data-setting="notifs_clean_trades"> Обмены, которые уже закрыты или о которых Buffy написал в Telegram</label>
             </div>
             <div class="setting">
               <div class="txt"><b>Крестик окна</b><span>Что делать, когда закрываешь окно</span></div>
@@ -1176,7 +1185,7 @@ function mockApi() {
     cover: "https://mangabuff.ru/img/covers/54.jpg", cover_video: "https://mangabuff.ru/img/covers/54.mp4" };
   let status = "stopped", seq = 0, logs = [], onboarded = false, manual = {}, settings = {
     battles_enabled: true, arena_cup_enabled: true, tower_enabled: true, reading_enabled: true,
-    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, notifs_cleaner_enabled: false, newyear_event_enabled: false, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
+    ads_enabled: true, club_enabled: true, auto_upgrade: true, seasonal_watch_enabled: true, notifs_cleaner_enabled: false, notifs_clean_cards: true, notifs_clean_scrolls: true, notifs_clean_club: true, notifs_clean_tower: true, notifs_clean_trades: true, newyear_event_enabled: false, login_streak_restore: false, comments_enabled: false, arena_rank_mode: true, winter_theme: true,
     tg_enabled: false, tg_token: "", tg_chat_id: "", tg_night_mode: true, tg_silent_all: false,
     proxy: "", app_start_bot_on_launch: true, app_close_action: "ask", app_auto_update: true, autostart_windows: false,
   };

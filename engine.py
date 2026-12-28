@@ -1500,6 +1500,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
         try:
             unwanted_notif_ids = set()
+            wanted_kinds = {kind for kind in ("cards", "scrolls", "club", "tower", "trades")
+                            if DataManager.get_setting(f"notifs_clean_{kind}", True)}
             delivered_trade_ids = {str(tid) for tid in DataManager.get_setting("notified_trade_ids", [])}
             urls_to_check = [
                 "https://mangabuff.ru/notifications",
@@ -1565,7 +1567,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             link = item.find("a", href=re.compile(r"/trades/\d+"))
                             match = re.search(r"/trades/(\d+)", link.get("href", "")) if link else None
                             trade_id = match.group(1) if match else None
-                        if trade_id and (str(trade_id) in delivered_trade_ids or str(trade_id) in closed_trade_ids):
+                        if "trades" in wanted_kinds and trade_id and (str(trade_id) in delivered_trade_ids
+                                                                      or str(trade_id) in closed_trade_ids):
                             unwanted_notif_ids.add(notif_id)
                         continue
 
@@ -1609,7 +1612,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         or ("экспедиция в башне" in item_text and "наград" in item_text)
                     )
 
-                    if is_clutter or is_tower_done:
+                    kind = ("tower" if is_tower_done
+                            else "club" if "достижение клуба" in item_text or "достижения клуба" in item_text
+                            else "scrolls" if any(k in item_text for k in ("свиток", "свитки", "заточк"))
+                            else "cards")
+                    if (is_clutter or is_tower_done) and kind in wanted_kinds:
                         unwanted_notif_ids.add(notif_id)
 
             read_count = 0

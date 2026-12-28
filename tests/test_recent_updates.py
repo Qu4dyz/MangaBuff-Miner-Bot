@@ -131,6 +131,13 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.bot.clean_unwanted_notifications(active_trade_ids=['10', '11']), 6)
         read_ids = {call.args[0].split('/')[-2] for call in self.bot.session.post.call_args_list}
         self.assertEqual(read_ids, {'card', 'scroll', 'animated', 'club', 'tower', 'delivered'})
+        for kind, ids in {'cards': {'card', 'animated'}, 'scrolls': {'scroll'}, 'club': {'club'}, 'tower': {'tower'},
+                          'trades': {'delivered'}}.items():  # each kind can be left alone on its own
+            self.bot.session.post.reset_mock()
+            with patch.dict(self.settings, {f'notifs_clean_{kind}': False}):
+                self.bot.clean_unwanted_notifications()
+            left = {call.args[0].split('/')[-2] for call in self.bot.session.post.call_args_list}
+            self.assertEqual(read_ids - left, ids)
 
     @patch('engine.time.sleep')
     def test_cancelled_trade_is_read_even_without_a_telegram_alert(self, sleep):
