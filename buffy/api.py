@@ -222,7 +222,21 @@ class BuffyApi:
             "data_dir": os.path.dirname(_data_file()),
         }
 
+    def news(self, everything=False):
+        """What changed: every version for the button in Settings, otherwise only what is not read yet."""
+        import whats_new
+        if everything:
+            return [{"version": v, "lines": lines} for v, lines in whats_new.NEWS]
+        return whats_new.unseen()
+
+    def news_seen(self):
+        import whats_new
+        whats_new.mark_seen()
+        return True
+
     def finish_onboarding(self):
+        if not DataManager.get_setting("news_seen_version"):
+            self.news_seen()  # nothing is new to someone who has just installed Buffy
         DataManager.set_setting("app_onboarded", True)
         return True
 

@@ -904,6 +904,7 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
             </div>
             <div class="row" style="margin-top:14px;flex-wrap:wrap;align-items:center">
               <button class="btn small" id="upd-check">Проверить обновления</button>
+              <button class="btn small ghost" id="news-open">Что нового</button>
               <span class="muted" id="upd-status" style="font-size:13px"></span>
             </div>
           </div>
@@ -942,6 +943,19 @@ html.winter-idle #winter-fx * { animation-play-state: paused; }
         <button class="btn ghost" id="close-cancel">Отмена</button>
         <button class="btn ghost" id="close-quit">Выйти полностью</button>
         <button class="btn primary" id="close-tray">Свернуть в трей</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= WHAT'S NEW ================= -->
+<div class="overlay dim" id="news">
+  <div class="wizard narrow">
+    <div class="card">
+      <h2>Что нового</h2>
+      <div id="news-list" style="max-height:52vh;overflow:auto"></div>
+      <div class="wiz-nav">
+        <button class="btn primary" id="news-ok">Понятно</button>
       </div>
     </div>
   </div>
@@ -1205,6 +1219,8 @@ function mockApi() {
         image: "https://mangabuff.ru/img/cards/card_778facb2-41c2-4f18-b10c-a8b0e554b666.png" }] }),
     reroll_energy: async () => ({ ok: true, left: 23, at: Date.now() / 1000 }), reroll_set_mins: async () => ({ ok: true }),
     check_login: async (e, p) => { await wait(900); return p.length > 3 ? { ok: true } : { ok: false, error: "Сайт не принял почту или пароль" }; },
+    news: async () => [{ version: "11.1.12", lines: ["В Telegram при предложении обмена видно, за сколько недавно продавались карты и сколько людей их хотят.", "После обновления показывается, что изменилось."] }],
+    news_seen: async () => true,
     finish_onboarding: async () => { onboarded = true; return true; },
     start: async () => { status = "starting"; setTimeout(() => status = "running", 800); return { ok: true }; },
     stop: async () => { status = "stopping"; setTimeout(() => status = "stopped", 700); return { ok: true }; },
@@ -2147,6 +2163,21 @@ function bindChoices() {
   });
 }
 
+/* What's new: once after an update, or from the button in Settings */
+function showNews(news) {
+  if (!news || !news.length) return;
+  $("#news-list").innerHTML = news.map((n) => `<b>Версия ${esc(n.version)}</b>
+    <ul style="margin:6px 0 16px;padding-left:20px;line-height:1.5">${n.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`).join("");
+  $("#news").classList.add("show");
+}
+function closeNews() {
+  if (!$("#news").classList.contains("show")) return;
+  $("#news").classList.remove("show");
+  api.news_seen();
+}
+$("#news-ok").addEventListener("click", closeNews);
+$("#news-open").addEventListener("click", async () => showNews(await api.news(true)));
+
 /* Window close: ask tray-or-quit (called from Python) */
 window.askClose = () => {
   $("#close-remember").checked = false;
@@ -2163,6 +2194,7 @@ $("#close-cancel").addEventListener("click", () => $("#close-ask").classList.rem
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   ["#close-ask", "#report"].forEach((id) => $(id).classList.remove("show"));
+  closeNews();
 });
 
 /* ------------------------------------------------------------ updates */
@@ -2284,6 +2316,7 @@ async function refreshBoot() {
   await refreshBoot();
   try { SEALS = await api.seal_info(); } catch (_) { /* names stay empty */ }
   if (!boot.onboarded) wizard.open(boot.has_credentials ? 2 : 0);
+  else try { showNews(await api.news()); } catch (_) { /* no news must not stop the app */ }
   if (boot.email && boot.login_method !== "social") $("#w-email").value = boot.email;
 
   const loop = async (fn, ms) => { try { await fn(); } catch (e) { /* backend busy */ } setTimeout(() => loop(fn, ms), ms); };

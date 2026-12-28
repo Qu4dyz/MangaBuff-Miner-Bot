@@ -46,7 +46,8 @@ def main():
     print("=" * 50)
 
     email, pwd = DataManager.get_credentials()
-    if not DataManager.has_login():
+    first_run = not DataManager.has_login()
+    if first_run:
         env_login = os.getenv("MANGA_LOGIN")
         env_pass = os.getenv("MANGA_PASSWORD")
         if env_login and env_pass:
@@ -75,7 +76,9 @@ def main():
         bot.check_status_only()
     elif args.daemon:
         import tg_log
+        import whats_new
         tg_log.start()
+        whats_new.start(bot.notifier, first_run, _cli_log)
         bot.run_daemon()
     else:
         bot.run()
