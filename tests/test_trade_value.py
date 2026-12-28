@@ -46,12 +46,35 @@ class TradeValueTests(unittest.TestCase):
         self.assertEqual(verdict({1: card(5), 2: card(5)}, a, b), "По продажам примерно поровну.")
         self.assertIn("грубая", verdict({1: card(5, 1), 2: card(5)}, a, b))
         self.assertIn("не сравнить", verdict({1: card(None, 0), 2: card(5)}, a, b))
+        self.assertIn("карт без продаж — 1", verdict({1: card(None, 0), 2: card(5)}, a, b))
+        self.assertIn("не удалось узнать цену карт — 1", verdict({2: card(5)}, a, b))  # not read is not "no sales"
         self.assertIsNone(verdict({}, a, b))
 
     def test_site_trouble_stops_asking_for_prices(self):
         site = FakeSite({}, broken=True)
-        self.assertEqual(trade_values(site, [{"id": 1}, {"id": 2}]), {})
+        self.assertEqual(trade_values(site, [{"id": i} for i in range(1, 9)]), {})
         self.assertEqual(len(site.asked), 2)
+
+    def failing(self, part):
+        site = FakeSite({i: [sale(3, "S")] for i in (1, 2, 3)})
+        real = site.get
+        site.get = lambda url, **kw: Mock(status_code=404) if part in url else real(url, **kw)
+        return trade_values(site, [{"id": 1}, {"id": 2}, {"id": 3}])
+
+    def test_one_unreadable_card_does_not_hide_the_others(self):
+        self.assertEqual(set(self.failing("/cards/1/price-history")), {2, 3})
+        values = self.failing("/cards/1/users")
+        self.assertEqual((set(values), values[1]["price"], values[1]["want"]), ({1, 2, 3}, "3 S", None))
+
+    def test_slow_site_does_not_hold_the_offer_past_the_limit(self):
+        now = [0.0]
+
+        def slow(url, timeout, **kw):
+            now[0] += timeout
+            raise OSError("timed out")
+        with patch("trade_value.time.monotonic", side_effect=lambda: now[0]):
+            self.assertEqual(trade_values(Mock(get=slow), [{"id": i} for i in range(5)]), {})
+        self.assertLessEqual(now[0], 20)
 
     def test_one_failed_connection_is_tried_again(self):
         site = FakeSite({1: [sale(3, "S")]})
@@ -90,10 +113,17 @@ class TradeValueTests(unittest.TestCase):
 class CleanerTests(unittest.TestCase):
     def test_site_notifications_are_left_alone_unless_switched_on(self):
         bot = object.__new__(engine.MangaMinerBot)
-        bot.session = Mock()
+        bot.session, bot.log, bot._notifications_hidden = Mock(), Mock(), Mock()
+        item = '<div class="notifications__item unread" data-id="1">Вы получили новую карту</div>'
+        bot.session.get.return_value = Mock(status_code=200, text=item, headers={}, content=item.encode(), url="")
         with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: d):
             self.assertEqual(bot.clean_unwanted_notifications(), 0)
-        bot.session.get.assert_not_called()
+            bot._notifications_hidden.assert_not_called()
+            bot.session.get.return_value.text = ""
+            bot.clean_unwanted_notifications()
+        bot._notifications_hidden.assert_called_once()  # a page the site hides is still noticed
+        bot.session.post.assert_not_called()
+        bot.log.assert_not_called()
 
 
 if __name__ == "__main__":

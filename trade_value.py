@@ -12,6 +12,8 @@ RANK_VALUE = {"E": 1, "D": 1.2, "C": 1.35, "B": 1.75, "G": 2.2, "P": 2.7, "A": 3
               "H": 6, "N": 6, "V": 6, "L": 6, "X": 25, "K": 25, "W": 25, "Q": 25}
 MAX_CARDS = 10
 MAX_SECONDS = 20  # the offer itself must not wait long for its prices
+# shortcut: the bot's main session repeats a failed proxy connection itself, so there it can reach about 35 s;
+# the live channel, where offers normally come from, has no such repeats. Bound it there if offers come late.
 _AJAX = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"}
 
 
@@ -25,18 +27,32 @@ def usual_sale(sales):
     return next(k for k in known if k[0] == middle)
 
 
-def card_value(session, card_id):
-    """{'value', 'price', 'count', 'last', 'want', 'give'} of one card, or None when the site does not answer."""
-    history = session.get(f"{SITE}/market/cards/{card_id}/price-history?days=60&source=market", headers=_AJAX, timeout=8)
-    page = session.get(f"{SITE}/cards/{card_id}/users", timeout=8)
-    if any(r.status_code != 200 or is_anti_bot_page(r) for r in (history, page)):
+def _read(session, url, deadline, **kw):
+    """The page, or None when the site does not give it before the deadline."""
+    for _ in range(2):  # a proxy often fails to connect at first
+        left = deadline - time.monotonic()
+        if left < 1:
+            return None
+        try:
+            r = session.get(url, timeout=min(8, left), **kw)
+        except Exception:
+            continue
+        return r if r.status_code == 200 and not is_anti_bot_page(r) else None
+    return None
+
+
+def card_value(session, card_id, deadline):
+    """{'value', 'price', 'count', 'last', 'want', 'give'} of one card, or None when its sales could not be read."""
+    history = _read(session, f"{SITE}/market/cards/{card_id}/price-history?days=60&source=market", deadline, headers=_AJAX)
+    if history is None:
         return None
     data = history.json()
     sale = usual_sale(data.get("recent_sales"))
     last = (data.get("stats") or {}).get("last") or {}
+    page = _read(session, f"{SITE}/cards/{card_id}/users", deadline)
 
     def people(label):
-        found = re.search(label.replace(" ", r"\s+") + r"\s*\((\d+)\)", page.text)
+        found = page is not None and re.search(label.replace(" ", r"\s+") + r"\s*\((\d+)\)", page.text)
         return int(found.group(1)) if found else None
     return {"value": sale and sale[0], "price": sale and sale[1], "count": int(data.get("count") or 0),
             "last": str(last.get("sold_at") or "")[:10], "want": people("Хотят получить"), "give": people("Готовы обменять")}
@@ -44,20 +60,18 @@ def card_value(session, card_id):
 
 def trade_values(session, cards):
     """card id -> card_value for the offer's cards; what could not be read in time is left out."""
-    out, started = {}, time.monotonic()
+    out, deadline, failed = {}, time.monotonic() + MAX_SECONDS, 0
     for card_id in list(dict.fromkeys(c.get("id") for c in cards if c.get("id")))[:MAX_CARDS]:
-        if time.monotonic() - started > MAX_SECONDS:
+        try:
+            found = card_value(session, card_id, deadline)
+        except Exception:  # prices are an extra: the offer goes out without them
+            found = None
+        if found is not None:
+            out[card_id], failed = found, 0
+            continue
+        failed += 1
+        if failed == 2:  # two in a row: the site is in trouble, not the card
             break
-        found = None
-        for _ in range(2):  # a proxy often fails to connect at first
-            try:
-                found = card_value(session, card_id)
-                break
-            except Exception:  # prices are an extra: the offer goes out without them
-                continue
-        if found is None:
-            break
-        out[card_id] = found
     return out
 
 
@@ -83,7 +97,10 @@ def verdict(values, receive, give):
     if not values or not receive or not give:
         return None
     sides = [[values.get(c.get("id")) for c in side] for side in (receive, give)]
-    unknown = sum(1 for side in sides for v in side if not v or not v["value"])
+    unread = sum(1 for side in sides for v in side if not v)
+    if unread:
+        return f"По цене не сравнить: не удалось узнать цену карт — {unread}."
+    unknown = sum(1 for side in sides for v in side if not v["value"])
     if unknown:
         return f"По цене не сравнить: карт без продаж — {unknown}. Смотри, какую карту больше хотят."
     got, given = (sum(v["value"] for v in side) for side in sides)

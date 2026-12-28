@@ -1494,21 +1494,21 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         """
         Mark as read: card drops, sharpening scrolls, promo banners, club rewards, and trade offers.
         Leaves manga chapter alerts and user comments strictly UNREAD.
+        Switched off, it marks nothing and only checks that the site shows the notifications page.
         """
-        if not DataManager.get_setting("notifs_cleaner_enabled", False):
-            return 0
+        enabled = DataManager.get_setting("notifs_cleaner_enabled", False)
 
         try:
             unwanted_notif_ids = set()
             wanted_kinds = {kind for kind in ("cards", "scrolls", "club", "tower", "trades")
-                            if DataManager.get_setting(f"notifs_clean_{kind}", True)}
+                            if enabled and DataManager.get_setting(f"notifs_clean_{kind}", True)}
             delivered_trade_ids = {str(tid) for tid in DataManager.get_setting("notified_trade_ids", [])}
             urls_to_check = [
                 "https://mangabuff.ru/notifications",
                 "https://mangabuff.ru/notifications?type=other",
             ]
 
-            for url in urls_to_check:
+            for url in urls_to_check if enabled else urls_to_check[:1]:
                 res = self.session.get(url, timeout=10)
                 if res.status_code != 200:
                     continue
