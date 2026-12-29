@@ -176,6 +176,10 @@ class UpdateTests(unittest.TestCase):
         urls = [call.args[0] for call in self.bot.session.get.call_args_list]
         self.assertEqual(sum('/notifications' in url for url in urls), 3)   # one full round: trade, all, other
         self.assertEqual(sum(url.endswith('/trades') for url in urls), 3)
+        self.bot._last_notif_page_at -= 31 * 60
+        self.bot.process_mangabuff_notifications()
+        urls = [call.args[0] for call in self.bot.session.get.call_args_list]
+        self.assertEqual(sum('/notifications' in url for url in urls), 6)   # half an hour later: again
 
     def trade_setup(self, delivered):
         self.bot.session.get.side_effect = [

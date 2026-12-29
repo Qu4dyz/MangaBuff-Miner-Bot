@@ -1682,10 +1682,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                                        "дальше бот продолжит сам.")
 
     def process_mangabuff_notifications(self):
-        """Check trade offers and, every 2 h, clean unwanted site notifications. Opened every 10 min, the
+        """Check trade offers and, every 30 min, clean unwanted site notifications. Opened every 10 min, the
         notifications page asks to confirm you are not a robot (2026-12-25, 2026-12-26); offers do not
         wait for it: the live channel and /trades report them."""
-        full = time.time() - self._last_notif_page_at >= 2 * 3600
+        full = time.time() - self._last_notif_page_at >= 30 * 60
         if full:
             self._last_notif_page_at = time.time()
         active_trades = self.check_trade_offers(notif_page=full)
