@@ -29,6 +29,7 @@ class LogCommandTests(unittest.TestCase):
     def test_the_owner_switches_the_fair(self):
         saved, notifier = {}, Mock()
         with patch('tg_log.DataManager.set_setting', side_effect=saved.__setitem__), \
+                patch('tg_log.DataManager.get_setting', side_effect=saved.get), \
                 patch('tg_log._send_log') as send, patch('tg_log.requests.get') as get:
             get.return_value = reply(updates=[message(1, 999, '/fair_on'), message(2, 42, '/fair'), {'update_id': 3}])
             self.assertEqual(tg_log.poll_once(notifier, 't', '42', 0), 4)
@@ -42,6 +43,12 @@ class LogCommandTests(unittest.TestCase):
             tg_log.poll_once(notifier, 't', '42', 5)
             self.assertEqual(saved, {'newyear_event_enabled': False})
             send.assert_not_called()
+
+    def test_an_unsaved_switch_is_not_confirmed(self):
+        notifier = Mock()
+        with patch('tg_log.DataManager.set_setting'), patch('tg_log.DataManager.get_setting', return_value=True):
+            tg_log._switch_fair(notifier, False)
+        self.assertIn('Не получилось', notifier.send_message.call_args.args[0])
 
     def test_it_gives_way_to_another_program(self):
         with patch('tg_log.requests.get', return_value=reply(409)):

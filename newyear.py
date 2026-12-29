@@ -196,6 +196,10 @@ def solve_lights(board):
 class NewYearEventMixin:
     """Plays the free parts of the New Year event once a day at a person's pace."""
 
+    def _playing(self):
+        """False once the bot stops or the event is switched off, also in the middle of a game."""
+        return self._alive() and DataManager.get_setting("newyear_event_enabled", True)
+
     def _newyear_post(self, path, body, page):
         token = re.search(r'csrf-token" content="([^"]+)"', page)
         res = self.session.post(SITE + path, data=json.dumps(body), timeout=25, headers={
@@ -226,11 +230,11 @@ class NewYearEventMixin:
         if not state["quest"]["started"]:
             data = self._newyear_post("/new-years-start/start", {}, page)
             state = data.get("state") or data
-        while self._alive() and not state["quest"]["completed"] and state.get("puzzle"):
+        while self._playing() and not state["quest"]["completed"] and state.get("puzzle"):
             puzzle, before = state["puzzle"], state["quest"]["completed_checkpoints"]
             answer, seconds = PROLOGUE_GAMES[puzzle["type"]](puzzle["data"])
             self._pause(seconds)
-            if not self._alive():
+            if not self._playing():
                 return
             data = self._newyear_post("/new-years-start/answer",
                                       {"stage": puzzle["stage"], "round": puzzle["round"], "answer": answer}, page)
@@ -254,7 +258,7 @@ class NewYearEventMixin:
         page, state = self._newyear_page("/new-year/fair", "data-fair-state")
         if not state:
             return
-        while self._alive():
+        while self._playing():
             day["candies"] = state["today"]
             DataManager.set_setting("newyear_fair_day", day)  # the app shows the progress and balance live
             info = DataManager.get_setting("halloween_event_info")
@@ -269,7 +273,7 @@ class NewYearEventMixin:
                 if not path:
                     raise ValueError("ярмарка: нет решения гирлянды")
                 self._pause(len(path) * random.uniform(.7, 1.1) + random.uniform(3, 7))
-                if not self._alive():
+                if not self._playing():
                     return
                 seq, balance = match["seq"], state["balance"]
                 state = self._newyear_post("/new-year/fair/act", {
@@ -285,7 +289,7 @@ class NewYearEventMixin:
                 self.log(f"🎪 Ярмарка: собрано {state['today']}/{state['limit']} конфет за сегодня, всего {state['balance']}")
                 return
             self._pause(random.uniform(4, 10))
-            if not self._alive():
+            if not self._playing():
                 return
             day["games"] += 1
             DataManager.set_setting("newyear_fair_day", day)  # before the game: a crash must not loop over new ones

@@ -54,6 +54,9 @@ FAIR = {"/fair_on": True, "/fair_off": False}
 
 def _switch_fair(notifier, on):
     DataManager.set_setting("newyear_event_enabled", on)
+    if bool(DataManager.get_setting("newyear_event_enabled")) != on:  # a full disk is only logged
+        notifier.send_message("Не получилось сохранить настройку, всё осталось как было. Проверь место на диске сервера.", wait=True)
+        return
     print("🎄 Новогодний ивент " + ("включён" if on else "выключен") + " командой в Telegram.")
     notifier.send_message(
         "Ярмарка и остальной новогодний ивент включены. Если бот сейчас спит, начнёт, когда проснётся.\nВыключить: /fair_off"

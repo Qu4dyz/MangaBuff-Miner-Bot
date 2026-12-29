@@ -87,8 +87,8 @@ class TradeValueTests(unittest.TestCase):
         site.get = get
         self.assertEqual(trade_values(site, [{"id": 1}])[1]["price"], "3 S")
 
-    def send(self, site):
-        bot = object.__new__(engine.MangaMinerBot)
+    def send(self, site, bot=None):
+        bot = bot or object.__new__(engine.MangaMinerBot)
         bot.log, bot.notifier, bot._download_image_bytes = Mock(), Mock(), Mock(return_value=b"x")
         bot.notifier.can_send.return_value = True
         bot.notifier.notify_trade_offer.return_value = (True, "OK")
@@ -105,6 +105,16 @@ class TradeValueTests(unittest.TestCase):
         call = self.send(FakeSite({}, broken=True))
         self.assertEqual(call.args[2], ["«Небо»"])
         self.assertIsNone(call.kwargs["verdict"])
+
+    def test_an_offer_found_by_polling_reads_prices_over_a_separate_session(self):
+        site, side = FakeSite({}), FakeSite({1: [sale(3, "S")] * 3, 2: [sale(2, "D")] * 3})
+        bot = object.__new__(engine.MangaMinerBot)
+        bot.session, bot._side_session = site, Mock(return_value=side)
+        call = self.send(site, bot)
+        self.assertIn("обычно 3 S", call.args[2][0])
+        self.assertFalse([u for u in site.asked if "price-history" in u])
+        bot._side_session.side_effect = OSError("no proxy")
+        self.assertEqual(self.send(site, bot).args[2], ["«Небо»"])  # the offer itself still goes out
 
     def test_card_without_sales(self):
         self.assertIn("не продавалась", value_text({"price": None, "count": 0, "last": "", "want": 1, "give": 2}))

@@ -1231,7 +1231,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
 
             recv_list = pdata.get("receive_cards", []) or []
             give_list = pdata.get("give_cards", []) or []
-            values = trade_values(session, recv_list + give_list)
+            try:  # not the bot's own session: it repeats failed connections itself, past the time limit for prices
+                own = session is getattr(self, "session", None)
+                values = trade_values(self._side_session() if own else session, recv_list + give_list)
+            except Exception:
+                values = {}
 
             def _priced(c):
                 return _card_label(c) + (value_text(values[c["id"]]) if c.get("id") in values else "")

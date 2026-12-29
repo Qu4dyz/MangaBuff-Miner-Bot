@@ -93,6 +93,17 @@ class FairServer:
 
 
 class FairTests(unittest.TestCase):
+    def test_switched_off_in_the_middle_it_stops(self):
+        settings, server = {"newyear_event_enabled": True}, FairServer()
+        real = server.post
+
+        def post(*a, **kw):
+            settings["newyear_event_enabled"] = False  # /fair_off arrives during the first game
+            return real(*a, **kw)
+        server.post = post
+        self.play(server, settings)
+        self.assertEqual(len(server.posts), 1)
+
     def play(self, server, settings=None, alive=lambda: True):
         settings = {} if settings is None else settings
         b = NewYearEventMixin()

@@ -12,8 +12,6 @@ RANK_VALUE = {"E": 1, "D": 1.2, "C": 1.35, "B": 1.75, "G": 2.2, "P": 2.7, "A": 3
               "H": 6, "N": 6, "V": 6, "L": 6, "X": 25, "K": 25, "W": 25, "Q": 25}
 MAX_CARDS = 10
 MAX_SECONDS = 20  # the offer itself must not wait long for its prices
-# shortcut: the bot's main session repeats a failed proxy connection itself, so there it can reach about 35 s;
-# the live channel, where offers normally come from, has no such repeats. Bound it there if offers come late.
 _AJAX = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"}
 
 
