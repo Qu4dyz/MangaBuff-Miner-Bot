@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import engine
-from trade_finder import MESSAGES_A_DAY, is_fair, pairs, parse_people
+from trade_finder import MESSAGES_A_DAY, is_fair, join_photos, pairs, parse_people, set_want
 
 PEOPLE = '''<div class="profile__friends">
 <a class="profile__friends-item profile__friends-item--online" data-user-id="7"><div class="profile__friends-name"> Аня </div></a>
@@ -39,6 +39,39 @@ class RulesTests(unittest.TestCase):
         self.assertFalse(is_fair(value(None, None), value(5)))
 
 
+class WantTests(unittest.TestCase):
+    def site(self, wanted):
+        """The site's own button: every POST flips the state."""
+        state = {"want": wanted, "posts": 0}
+
+        def get(url, **kw):
+            text = '<meta name="csrf-token" content="t">'
+            return Mock(status_code=200, text=text, content=text.encode(), headers={}, url=url, json=lambda: {"is_want": state["want"], "is_not_want": False})
+
+        def post(url, data, **kw):
+            assert url.endswith("/cards/offers") and data == {"card_id": 5, "type": 0} and kw["headers"]["X-CSRF-TOKEN"] == "t"
+            state.update(want=not state["want"], posts=state["posts"] + 1)
+            return Mock(status_code=200, json=lambda: {"is_created": state["want"]})
+        return state, Mock(get=get, post=post)
+
+    def test_second_press_does_not_put_the_card_back(self):
+        state, session = self.site(True)
+        set_want(session, 5, False)
+        set_want(session, 5, False)
+        self.assertEqual(state, {"want": False, "posts": 1})
+        set_want(session, 5, True)
+        self.assertEqual(state, {"want": True, "posts": 2})
+
+    def test_a_refusal_is_an_error(self):
+        _, session = self.site(True)
+        session.post = Mock(return_value=Mock(status_code=419))
+        with self.assertRaises(ValueError):
+            set_want(session, 5, False)
+
+    def test_bad_pictures_are_not_joined(self):
+        self.assertIsNone(join_photos(b"x", b"y"))
+
+
 class FinderTests(unittest.TestCase):
     def setUp(self):
         self.saved = {}
@@ -46,7 +79,7 @@ class FinderTests(unittest.TestCase):
         b.user_id, b.log, b.notifier, b.session = 1, Mock(), Mock(), Mock()
         b._alive, b._download_image_bytes = lambda: True, Mock(return_value=b"x")
         b._msk_now = lambda: datetime.datetime(2026, 12, 30, 12)
-        b.notifier.send_message.return_value = b.notifier.send_media_group.return_value = (True, "OK")
+        b.notifier.send_message.return_value = b.notifier.send_photo.return_value = (True, "OK")
         b.session.get.return_value = Mock(status_code=200, text=PEOPLE, headers={}, content=PEOPLE.encode(), url="")
         self.asked = []
 
@@ -59,7 +92,8 @@ class FinderTests(unittest.TestCase):
             return {"data": rows, "total": len(rows)}
         b.management_post = post
         for p in (patch("trade_finder.DataManager.get_setting", side_effect=lambda k, d=None: self.saved.get(k, d)),
-                  patch("trade_finder.DataManager.set_setting", side_effect=self.saved.__setitem__)):
+                  patch("trade_finder.DataManager.set_setting", side_effect=self.saved.__setitem__),
+                  patch("trade_finder.join_photos", return_value=b"both")):
             p.start()
             self.addCleanup(p.stop)
 
@@ -70,20 +104,22 @@ class FinderTests(unittest.TestCase):
 
     def test_it_tells_about_a_found_trade_once(self):
         self.run_once({100: value(5), 200: value(6)})
-        text = self.bot.notifier.send_media_group.call_args.kwargs["caption"]
+        text = self.bot.notifier.send_photo.call_args.kwargs["caption"]
         self.assertIn("Обмен с Аня", text)
         self.bot.notifier.send_message.assert_not_called()  # one message, not two
         self.assertLess(text.index("К200"), text.index("К100"))  # what I get goes first
-        self.assertIn("/trades/offers/7?card_user_id=2000", text)
+        (trade,), (unwant,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertTrue(trade["url"].endswith("/trades/offers/7?card_user_id=2000"))
+        self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
         self.assertTrue(all(d["is_locked"] == 0 for _, d in self.asked))
         self.assertIn(("7?is_trade=1&with_user=1", {"per_page": 70, "page": 1, "is_locked": 0, "want": 1}), self.asked)
         self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (1, ["7"]))
         self.run_once({100: value(5), 200: value(6)})
-        self.bot.notifier.send_media_group.assert_called_once()  # the same person is not offered again
+        self.bot.notifier.send_photo.assert_called_once()  # the same person is not offered again
 
     def test_a_bad_deal_is_silent_and_the_person_is_remembered(self):
         self.run_once({100: value(50), 200: value(6)})
-        self.bot.notifier.send_media_group.assert_not_called()
+        self.bot.notifier.send_photo.assert_not_called()
         self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (0, ["7"]))
 
     def test_no_requests_in_cup_hours_over_the_limit_or_too_soon(self):
@@ -104,13 +140,13 @@ class FinderTests(unittest.TestCase):
         self.bot.management_post = lambda url, data: {"total": 1, "data": [
             card(200, copy_number=1212, battle={"attack": 107}) if "/7?" in url else card(100, copy_number=45, battle=None)]}
         self.run_once({100: value(5), 200: value(6)})
-        text = self.bot.notifier.send_media_group.call_args.kwargs["caption"]
+        text = self.bot.notifier.send_photo.call_args.kwargs["caption"]
         self.assertIn("Получишь: <b>К200</b> #001212 · ≈ 6 E · ✨ пробуждена\n", text)
         self.assertIn("Отдашь: <b>К100</b> #000045 · ≈ 5 E\n", text)
         self.assertNotIn("хотят", text)
 
     def test_unsent_message_is_not_counted(self):
-        self.bot.notifier.send_message.return_value = self.bot.notifier.send_media_group.return_value = (False, "нет связи")
+        self.bot.notifier.send_message.return_value = self.bot.notifier.send_photo.return_value = (False, "нет связи")
         self.run_once({100: value(5), 200: value(6)})
         self.assertEqual(self.saved["trade_finder"]["sent"], 0)
 

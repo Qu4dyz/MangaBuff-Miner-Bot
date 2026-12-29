@@ -1,19 +1,25 @@
 """Looks for trades by itself: someone online wants an unlocked card of mine and has an unlocked card I want.
 
-Reads only. The offer is always sent by the person from the site; the bot just says whom to look at.
+The search only reads. The offer is always sent by the person from the site; the bot just says whom to look at.
+The «Больше не хочу» button under a found trade is answered by the program that reads this Telegram bot's updates:
+it runs `python trade_finder.py want <card_id> <0|1>`.
 The site does the matching: /cards-filter/<owner>?is_trade=1&with_user=<other> with want=1 lists the owner's cards
 the other one wants (checked on known pairs, 2026-12-30).
 """
+import io
+import os
 import random
-import re
+import sys
 import time
 from html import escape
 
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
 
 from data_management import DataManager
-from http_session import is_anti_bot_page
+from http_session import create_raw_session, is_anti_bot_page, load_cookies_into
 from trade_value import RANK_VALUE, trade_values
+from utils import normalize_proxy_url
 
 SITE = "https://mangabuff.ru"
 EVERY_SEC = 10 * 60
@@ -53,6 +59,39 @@ def is_fair(give, get):
     if give["want"] is None or get["want"] is None:
         return False
     return give["want"] <= 1.3 * get["want"]
+
+
+def join_photos(left, right):
+    """Two cards in one picture: Telegram gives no buttons to an album. None without Pillow or on a bad picture."""
+    try:
+        from PIL import Image
+        cards = [Image.open(io.BytesIO(p)).convert("RGB") for p in (left, right)]
+        cards = [c.resize((round(c.width * 700 / c.height), 700)) for c in cards]
+        out = Image.new("RGB", (cards[0].width + cards[1].width + 20, 700), (24, 24, 28))
+        out.paste(cards[0], (0, 0))
+        out.paste(cards[1], (cards[0].width + 20, 0))
+        body = io.BytesIO()
+        out.save(body, "JPEG", quality=90)
+        return body.getvalue()
+    except Exception:
+        return None
+
+
+def set_want(session, card_id, on):
+    """Put the card into «Хочу получить» or take it out, for all its copies. Raises when the site did not do it."""
+    def read(path):
+        page = session.get(SITE + path, timeout=15)
+        if page.status_code != 200 or is_anti_bot_page(page):
+            raise ValueError(f"HTTP {page.status_code}")
+        return page
+    # The site only toggles: without this look a second press would put the card back
+    if bool(read(f"/cards/{card_id}/preference").json()["is_want"]) == on:
+        return
+    token = BeautifulSoup(read("/trades").text, "html.parser").select_one('meta[name="csrf-token"]')["content"]
+    answer = session.post(f"{SITE}/cards/offers", data={"card_id": card_id, "type": 0}, timeout=15, headers={
+        "X-CSRF-TOKEN": token, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json", "Referer": f"{SITE}/trades"})
+    if answer.status_code != 200 or bool(answer.json()["is_created"]) != on:
+        raise ValueError(f"not changed, HTTP {answer.status_code}")
 
 
 class TradeFinderMixin:
@@ -108,15 +147,29 @@ class TradeFinderMixin:
             # battle: the card's arena stats, null on a card that is not awakened
             return f"<b>{escape(card.get('card_name') or 'Карта')}</b>{number} · {price}" + (" · ✨ пробуждена" if card.get("battle") else "")
         text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n⬅️ Получишь: {line(get, v_get)}\n➡️ Отдашь: {line(give, v_give)}\n\n"
-                # card_user_id: the site itself puts this card of theirs into the offer
-                f'<a href="{SITE}/trades/offers/{uid}?card_user_id={get["id"]}">Открыть обмен</a>, его карта уже выбрана')
+                "Его карта в обмене уже выбрана.")
+        buttons = {"inline_keyboard": [
+            # card_user_id: the site itself puts this card of theirs into the offer
+            [{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}],
+            [{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}]]}
         photos = [p for p in (self._download_image_bytes(f"/img/cards/{c['image'].split('/')[-1]}", referer=SITE + "/trades")
                               for c in (get, give) if c.get("image")) if p]
-        ok, detail = self.notifier.send_media_group(photos, caption=text, wait=True) if len(photos) == 2 else (False, "")
+        picture = join_photos(*photos) if len(photos) == 2 else None
+        ok, detail = self.notifier.send_photo(picture, caption=text, wait=True, reply_markup=buttons) if picture else (False, "")
         if not ok:
-            ok, detail = self.notifier.send_message(text, wait=True)
+            ok, detail = self.notifier.send_message(text, wait=True, reply_markup=buttons)
         if not ok:
             self.log(f"⚠️ Поиск обменов: Telegram не доставлен: {detail}")
             return False
         self.log(f"🔎 Нашёл возможный обмен с {name}, отправил в Telegram.")
         return True
+
+
+if __name__ == "__main__":
+    load_dotenv()
+    _, command, card, on = sys.argv
+    if command != "want" or on not in ("0", "1"):
+        sys.exit(2)
+    side = create_raw_session(proxy=normalize_proxy_url(os.getenv("MANGABUFF_PROXY") or os.getenv("PROXY") or DataManager.get_setting("proxy")))
+    load_cookies_into(side, DataManager.load_session()["cookies"])
+    set_want(side, int(card), on == "1")

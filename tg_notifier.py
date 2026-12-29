@@ -219,7 +219,7 @@ class TelegramNotifier:
             disable_notification=item[3] if len(item) > 3 else False,
         )
 
-    def _send_http(self, text, parse_mode="HTML", disable_preview=True, disable_notification=False):
+    def _send_http(self, text, parse_mode="HTML", disable_preview=True, disable_notification=False, reply_markup=None):
         token, chat_id, enabled = self.get_credentials()
         if not enabled or not token or not chat_id:
             return False, "Telegram notifications disabled or credentials missing."
@@ -231,6 +231,8 @@ class TelegramNotifier:
             "disable_web_page_preview": disable_preview,
             "disable_notification": bool(disable_notification)
         }
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
         if parse_mode:
             payload["parse_mode"] = parse_mode
 
@@ -253,7 +255,7 @@ class TelegramNotifier:
         except requests.RequestException as e:
             return False, str(e).replace(token, "<tg-token>")  # the error text holds the URL with the token
 
-    def _send_photo_http(self, photo_bytes, caption=None, parse_mode="HTML", disable_notification=False):
+    def _send_photo_http(self, photo_bytes, caption=None, parse_mode="HTML", disable_notification=False, reply_markup=None):
         token, chat_id, enabled = self.get_credentials()
         if not enabled or not token or not chat_id:
             return False, "Telegram notifications disabled or credentials missing."
@@ -263,6 +265,8 @@ class TelegramNotifier:
             "chat_id": chat_id,
             "disable_notification": bool(disable_notification)
         }
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
         if caption:
             payload["caption"] = caption
         if parse_mode:
@@ -345,11 +349,11 @@ class TelegramNotifier:
         except requests.RequestException as e:
             return False, str(e).replace(token, "<tg-token>")  # the error text holds the URL with the token
 
-    def send_message(self, text, parse_mode="HTML", wait=False, disable_preview=True, silent=None, force_sound=False):
+    def send_message(self, text, parse_mode="HTML", wait=False, disable_preview=True, silent=None, force_sound=False, reply_markup=None):
         """Send message asynchronously (or synchronously if wait=True).
 
         force_sound bypasses night quiet hours — used when the bot is stuck
-        and the user has to open the site themselves.
+        and the user has to open the site themselves. reply_markup (buttons) works only with wait=True.
         """
         disable_notif = False if force_sound else self.should_silence(silent)
         if wait:
@@ -357,21 +361,23 @@ class TelegramNotifier:
                 text,
                 parse_mode=parse_mode,
                 disable_preview=disable_preview,
-                disable_notification=disable_notif
+                disable_notification=disable_notif,
+                reply_markup=reply_markup
             )
         else:
             self._queue.put((text, parse_mode, disable_preview, disable_notif))
             return True, "Queued"
 
-    def send_photo(self, photo_bytes, caption=None, parse_mode="HTML", wait=False, silent=None):
-        """Send a photo asynchronously (or synchronously if wait=True)."""
+    def send_photo(self, photo_bytes, caption=None, parse_mode="HTML", wait=False, silent=None, reply_markup=None):
+        """Send a photo asynchronously (or synchronously if wait=True). reply_markup (buttons) works only with wait=True."""
         disable_notif = self.should_silence(silent)
         if wait:
             return self._send_photo_http(
                 photo_bytes,
                 caption=caption,
                 parse_mode=parse_mode,
-                disable_notification=disable_notif
+                disable_notification=disable_notif,
+                reply_markup=reply_markup
             )
         else:
             self._queue.put(("__PHOTO__", photo_bytes, caption, parse_mode, disable_notif))
