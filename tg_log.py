@@ -1,4 +1,5 @@
-"""«/log» in Telegram for a bot on a server: it answers with the masked log file, ready to forward from a phone."""
+"""Telegram commands for a bot on a server, where there is no Buffy window: /log answers with the masked log file,
+/fair_on and /fair_off switch the New Year event."""
 import os
 import sys
 import threading
@@ -48,6 +49,17 @@ def _send_log(notifier, token, chat_id):
         print(f"⚠️ Telegram не принял журнал: HTTP {response.status_code}")
 
 
+FAIR = {"/fair_on": True, "/fair_off": False}
+
+
+def _switch_fair(notifier, on):
+    DataManager.set_setting("newyear_event_enabled", on)
+    print("🎄 Новогодний ивент " + ("включён" if on else "выключен") + " командой в Telegram.")
+    notifier.send_message(
+        "Ярмарка и остальной новогодний ивент включены. Если бот сейчас спит, начнёт, когда проснётся.\nВыключить: /fair_off"
+        if on else "Ярмарка и остальной новогодний ивент выключены.\nВключить: /fair_on", wait=True)
+
+
 def poll_once(notifier, token, chat_id, offset):
     """One long poll; returns the next offset, or None when another program already reads this Telegram bot."""
     response = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
@@ -55,12 +67,17 @@ def poll_once(notifier, token, chat_id, offset):
     if response.status_code == 409:
         return None
     response.raise_for_status()
-    asked = False
+    asked, fair = False, None
     for update in response.json().get("result", []):
         offset = update["update_id"] + 1
         message = update.get("message") or {}
-        command = (message.get("text") or "").split("@")[0].split()
-        asked |= command[:1] == ["/log"] and str((message.get("chat") or {}).get("id")) == str(chat_id)
+        if str((message.get("chat") or {}).get("id")) != str(chat_id):
+            continue
+        command = ((message.get("text") or "").split("@")[0].split() or [""])[0]
+        asked |= command == "/log"
+        fair = FAIR.get(command, fair)  # of several, the last one counts
+    if fair is not None:
+        _switch_fair(notifier, fair)
     if asked:
         _send_log(notifier, token, chat_id)
     return offset
@@ -72,11 +89,11 @@ def _listen(notifier, token, chat_id):
         try:
             offset = poll_once(notifier, token, chat_id, offset)
         except Exception as e:  # the error text holds the token
-            print(f"⚠️ Команда /log: нет связи с Telegram ({type(e).__name__}), повторю через минуту.")
+            print(f"⚠️ Команды в Telegram: нет связи с Telegram ({type(e).__name__}), повторю через минуту.")
             time.sleep(60)
             continue
         if offset is None:
-            print("⚠️ Команда /log выключена: сообщения этого Telegram-бота уже читает другая программа.")
+            print("⚠️ Команды в Telegram выключены: сообщения этого Telegram-бота уже читает другая программа.")
             return
 
 
@@ -87,11 +104,11 @@ def start():
     notifier = get_notifier()
     token, chat_id, enabled = notifier.get_credentials()
     if not (token and chat_id and enabled):
-        print("⚠️ Команда /log: сначала укажи TG_TOKEN и TG_CHAT_ID.")
+        print("⚠️ Команды в Telegram: сначала укажи TG_TOKEN и TG_CHAT_ID.")
         return False
     for handler in _file_log().handlers:
         handler.handleError = lambda record: None  # it reports to stderr, which leads back here: endless on a full disk
     sys.stdout, sys.stderr = _Tee(sys.stdout, _file_log()), _Tee(sys.stderr, _file_log())
     threading.Thread(target=_listen, args=(notifier, token, chat_id), name="tg-log", daemon=True).start()
-    print("📄 Напиши боту /log в Telegram — пришлёт журнал файлом.")
+    print("📄 Команды в Telegram: /log — журнал файлом, /fair_on и /fair_off — новогодний ивент.")
     return True

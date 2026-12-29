@@ -156,7 +156,7 @@ TG_CHAT_ID=123456789
 TG_LOG_COMMAND=1
 ```
 
-With the optional `TG_LOG_COMMAND=1`, send `/log` to your Telegram bot and it replies with the log file, passwords and tokens hidden. Leave it out if another program reads the same Telegram bot's messages.
+With the optional `TG_LOG_COMMAND=1`, send `/log` to your Telegram bot and it replies with the log file, passwords and tokens hidden. `/fair_on` and `/fair_off` switch the New Year event, fair included. Leave it out if another program reads the same Telegram bot's messages.
 
 Servers support email and password only; social sign-in needs the Buffy window. A systemd unit and the project layout are in the [Russian README](README.md#%EF%B8%8F-для-сервера-и-разработчиков). Tests: `python -m pytest tests`.
 

@@ -26,6 +26,23 @@ class LogCommandTests(unittest.TestCase):
             self.assertEqual(tg_log.poll_once(Mock(), 't', '42', 8), 10)
             send.assert_called_once()
 
+    def test_the_owner_switches_the_fair(self):
+        saved, notifier = {}, Mock()
+        with patch('tg_log.DataManager.set_setting', side_effect=saved.__setitem__), \
+                patch('tg_log._send_log') as send, patch('tg_log.requests.get') as get:
+            get.return_value = reply(updates=[message(1, 999, '/fair_on'), message(2, 42, '/fair'), {'update_id': 3}])
+            self.assertEqual(tg_log.poll_once(notifier, 't', '42', 0), 4)
+            self.assertEqual(saved, {})  # a stranger and an unknown command change nothing
+            notifier.send_message.assert_not_called()
+            get.return_value = reply(updates=[message(4, 42, '/fair_on@my_bot')])
+            tg_log.poll_once(notifier, 't', '42', 4)
+            self.assertEqual(saved, {'newyear_event_enabled': True})
+            self.assertIn('включены', notifier.send_message.call_args.args[0])
+            get.return_value = reply(updates=[message(5, 42, '/fair_on'), message(6, 42, '/fair_off')])
+            tg_log.poll_once(notifier, 't', '42', 5)
+            self.assertEqual(saved, {'newyear_event_enabled': False})
+            send.assert_not_called()
+
     def test_it_gives_way_to_another_program(self):
         with patch('tg_log.requests.get', return_value=reply(409)):
             self.assertIsNone(tg_log.poll_once(Mock(), 't', '42', 3))
