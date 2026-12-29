@@ -100,6 +100,15 @@ class FinderTests(unittest.TestCase):
         self.run_once({100: value(5), 200: value(6)})
         self.assertIn("Получишь: <b>К200</b>", self.bot.notifier.send_message.call_args.args[0])
 
+    def test_copy_numbers_are_shown_and_only_an_awakened_card_is_marked(self):
+        self.bot.management_post = lambda url, data: {"total": 1, "data": [
+            card(200, copy_number=1212, battle={"attack": 107}) if "/7?" in url else card(100, copy_number=45, battle=None)]}
+        self.run_once({100: value(5), 200: value(6)})
+        text = self.bot.notifier.send_media_group.call_args.kwargs["caption"]
+        self.assertIn("Получишь: <b>К200</b> #001212 · ≈ 6 E · ✨ пробуждена\n", text)
+        self.assertIn("Отдашь: <b>К100</b> #000045 · ≈ 5 E\n", text)
+        self.assertNotIn("хотят", text)
+
     def test_unsent_message_is_not_counted(self):
         self.bot.notifier.send_message.return_value = self.bot.notifier.send_media_group.return_value = (False, "нет связи")
         self.run_once({100: value(5), 200: value(6)})

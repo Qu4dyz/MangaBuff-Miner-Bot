@@ -104,7 +104,9 @@ class TradeFinderMixin:
         """One Telegram message: both cards side by side, the text under them."""
         def line(card, v):
             price = f"≈ {v['price']}" if v["price"] else "давно не продавалась"
-            return f"<b>{escape(card.get('card_name') or 'Карта')}</b> · {price}" + (f" · хотят {v['want']}" if v["want"] is not None else "")
+            number = f" #{int(card['copy_number']):06d}" if card.get("copy_number") else ""
+            # battle: the card's arena stats, null on a card that is not awakened
+            return f"<b>{escape(card.get('card_name') or 'Карта')}</b>{number} · {price}" + (" · ✨ пробуждена" if card.get("battle") else "")
         text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n⬅️ Получишь: {line(get, v_get)}\n➡️ Отдашь: {line(give, v_give)}\n\n"
                 # card_user_id: the site itself puts this card of theirs into the offer
                 f'<a href="{SITE}/trades/offers/{uid}?card_user_id={get["id"]}">Открыть обмен</a>, его карта уже выбрана')
