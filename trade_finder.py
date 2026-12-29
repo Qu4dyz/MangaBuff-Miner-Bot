@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 
 from data_management import DataManager
 from http_session import is_anti_bot_page
-from trade_value import RANK_VALUE, trade_values, value_text
+from trade_value import RANK_VALUE, trade_values
 
 SITE = "https://mangabuff.ru"
 EVERY_SEC = 10 * 60
@@ -87,33 +87,34 @@ class TradeFinderMixin:
         if not people:
             return
         uid, name = random.choice(people)
-        theirs, their_total = self._tradable(uid, me)
-        mine, my_total = self._tradable(me, uid) if theirs else ([], 0)
+        theirs, _ = self._tradable(uid, me)
+        mine = self._tradable(me, uid)[0] if theirs else []
         seen[str(uid)] = int(time.time())
         for give, get in pairs(mine, theirs)[:2]:
             if not self._alive():
                 return
             values = trade_values(self.session, [{"id": give["card_id"]}, {"id": get["card_id"]}])
             v_give, v_get = values.get(give["card_id"]), values.get(get["card_id"])
-            if is_fair(v_give, v_get) and self._tell_found_trade(uid, name, give, get, v_give, v_get, my_total, their_total):
+            if is_fair(v_give, v_get) and self._tell_found_trade(uid, name, give, get, v_give, v_get):
                 sent += 1
                 break
         DataManager.set_setting("trade_finder", {"day": today, "sent": sent, "seen": seen})
 
-    def _tell_found_trade(self, uid, name, give, get, v_give, v_get, my_total, their_total):
-        def line(card, value):
-            return escape(f"• «{card.get('card_name') or 'Карта'}» ({card.get('rank')}){value_text(value)}")
-        ok, detail = self.notifier.send_message(
-            f"🔎 <b>Можно обменяться с {escape(name)}</b>\n📥 <b>Получишь:</b>\n{line(get, v_get)}\n"
-            f"📤 <b>Отдашь:</b>\n{line(give, v_give)}\n"
-            f"Всего хочет твоих: {my_total}, нужных тебе у него: {their_total}\n"
-            f'🔗 <a href="{SITE}/trades/offers/{uid}">Предложить обмен</a>', wait=True)
+    def _tell_found_trade(self, uid, name, give, get, v_give, v_get):
+        """One Telegram message: both cards side by side, the text under them."""
+        def line(card, v):
+            price = f"≈ {v['price']}" if v["price"] else "давно не продавалась"
+            return f"<b>{escape(card.get('card_name') or 'Карта')}</b> · {price}" + (f" · хотят {v['want']}" if v["want"] is not None else "")
+        text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n⬅️ Получишь: {line(get, v_get)}\n➡️ Отдашь: {line(give, v_give)}\n\n"
+                # card_user_id: the site itself puts this card of theirs into the offer
+                f'<a href="{SITE}/trades/offers/{uid}?card_user_id={get["id"]}">Открыть обмен</a>, его карта уже выбрана')
+        photos = [p for p in (self._download_image_bytes(f"/img/cards/{c['image'].split('/')[-1]}", referer=SITE + "/trades")
+                              for c in (get, give) if c.get("image")) if p]
+        ok, detail = self.notifier.send_media_group(photos, caption=text, wait=True) if len(photos) == 2 else (False, "")
+        if not ok:
+            ok, detail = self.notifier.send_message(text, wait=True)
         if not ok:
             self.log(f"⚠️ Поиск обменов: Telegram не доставлен: {detail}")
             return False
         self.log(f"🔎 Нашёл возможный обмен с {name}, отправил в Telegram.")
-        photos = [p for p in (self._download_image_bytes(f"/img/cards/{c['image'].split('/')[-1]}", referer=SITE + "/trades")
-                              for c in (get, give) if c.get("image")) if p]
-        if len(photos) == 2:
-            self.notifier.send_media_group(photos, caption="Слева получишь, справа отдашь", wait=True)
         return True

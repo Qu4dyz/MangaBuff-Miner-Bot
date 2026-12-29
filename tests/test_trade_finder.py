@@ -14,7 +14,7 @@ PEOPLE = '''<div class="profile__friends">
 
 
 def card(cid, rank="A", **kw):
-    return {"card_id": cid, "card_name": f"К{cid}", "rank": rank, "image": "a.png", **kw}
+    return {"id": cid * 10, "card_id": cid, "card_name": f"К{cid}", "rank": rank, "image": "a.png", **kw}
 
 
 def value(price, want=10):
@@ -46,7 +46,7 @@ class FinderTests(unittest.TestCase):
         b.user_id, b.log, b.notifier, b.session = 1, Mock(), Mock(), Mock()
         b._alive, b._download_image_bytes = lambda: True, Mock(return_value=b"x")
         b._msk_now = lambda: datetime.datetime(2026, 12, 30, 12)
-        b.notifier.send_message.return_value = (True, "OK")
+        b.notifier.send_message.return_value = b.notifier.send_media_group.return_value = (True, "OK")
         b.session.get.return_value = Mock(status_code=200, text=PEOPLE, headers={}, content=PEOPLE.encode(), url="")
         self.asked = []
 
@@ -70,19 +70,20 @@ class FinderTests(unittest.TestCase):
 
     def test_it_tells_about_a_found_trade_once(self):
         self.run_once({100: value(5), 200: value(6)})
-        text = self.bot.notifier.send_message.call_args.args[0]
-        self.assertIn("Можно обменяться с Аня", text)
+        text = self.bot.notifier.send_media_group.call_args.kwargs["caption"]
+        self.assertIn("Обмен с Аня", text)
+        self.bot.notifier.send_message.assert_not_called()  # one message, not two
         self.assertLess(text.index("К200"), text.index("К100"))  # what I get goes first
-        self.assertIn("/trades/offers/7", text)
+        self.assertIn("/trades/offers/7?card_user_id=2000", text)
         self.assertTrue(all(d["is_locked"] == 0 for _, d in self.asked))
         self.assertIn(("7?is_trade=1&with_user=1", {"per_page": 70, "page": 1, "is_locked": 0, "want": 1}), self.asked)
         self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (1, ["7"]))
         self.run_once({100: value(5), 200: value(6)})
-        self.bot.notifier.send_message.assert_called_once()  # the same person is not offered again
+        self.bot.notifier.send_media_group.assert_called_once()  # the same person is not offered again
 
     def test_a_bad_deal_is_silent_and_the_person_is_remembered(self):
         self.run_once({100: value(50), 200: value(6)})
-        self.bot.notifier.send_message.assert_not_called()
+        self.bot.notifier.send_media_group.assert_not_called()
         self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (0, ["7"]))
 
     def test_no_requests_in_cup_hours_over_the_limit_or_too_soon(self):
@@ -94,8 +95,13 @@ class FinderTests(unittest.TestCase):
         self.bot.run_trade_finder()
         self.assertEqual(self.asked, [])
 
+    def test_without_pictures_the_text_still_goes(self):
+        self.bot._download_image_bytes.return_value = None
+        self.run_once({100: value(5), 200: value(6)})
+        self.assertIn("Получишь: <b>К200</b>", self.bot.notifier.send_message.call_args.args[0])
+
     def test_unsent_message_is_not_counted(self):
-        self.bot.notifier.send_message.return_value = (False, "нет связи")
+        self.bot.notifier.send_message.return_value = self.bot.notifier.send_media_group.return_value = (False, "нет связи")
         self.run_once({100: value(5), 200: value(6)})
         self.assertEqual(self.saved["trade_finder"]["sent"], 0)
 
