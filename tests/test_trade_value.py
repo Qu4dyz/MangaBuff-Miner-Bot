@@ -41,13 +41,13 @@ class TradeValueTests(unittest.TestCase):
         def card(value, count=5):
             return {"value": value, "count": count}
         a, b = [{"id": 1}], [{"id": 2}]
-        self.assertIn("получаешь дороже примерно в 2,0", verdict({1: card(10), 2: card(5)}, a, b))
-        self.assertIn("отдаёшь дороже", verdict({1: card(5), 2: card(10)}, a, b))
-        self.assertEqual(verdict({1: card(5), 2: card(5)}, a, b), "По продажам примерно поровну.")
-        self.assertIn("грубая", verdict({1: card(5, 1), 2: card(5)}, a, b))
+        self.assertIn("Получаешь дороже в 2,0", verdict({1: card(10), 2: card(5)}, a, b))
+        self.assertIn("Отдаёшь дороже", verdict({1: card(5), 2: card(10)}, a, b))
+        self.assertEqual(verdict({1: card(5), 2: card(5)}, a, b), "Примерно поровну.")
+        self.assertIn("продаж мало", verdict({1: card(5, 1), 2: card(5)}, a, b))
         self.assertIn("не сравнить", verdict({1: card(None, 0), 2: card(5)}, a, b))
-        self.assertIn("карт без продаж — 1", verdict({1: card(None, 0), 2: card(5)}, a, b))
-        self.assertIn("не удалось узнать цену карт — 1", verdict({2: card(5)}, a, b))  # not read is not "no sales"
+        self.assertIn("какую карту больше хотят", verdict({1: card(None, 0), 2: card(5)}, a, b))
+        self.assertIn("не у всех", verdict({2: card(5)}, a, b))  # not read is not "no sales"
         self.assertIsNone(verdict({}, a, b))
 
     def test_site_trouble_stops_asking_for_prices(self):
@@ -97,9 +97,9 @@ class TradeValueTests(unittest.TestCase):
 
     def test_offer_carries_prices(self):
         call = self.send(FakeSite({1: [sale(3, "S")] * 3, 2: [sale(2, "D")] * 3}))
-        self.assertIn("обычно 3 S, продаж за 60 дней: 3 (последняя 20.12)", call.args[2][0])
-        self.assertIn("хотят 79, готовы отдать 6", call.args[3][0])
-        self.assertIn("получаешь дороже", call.kwargs["verdict"])
+        self.assertIn("≈ 3 S · хотят 79, отдают 6", call.args[2][0])
+        self.assertIn("≈ 2 D", call.args[3][0])
+        self.assertIn("Получаешь дороже", call.kwargs["verdict"])
 
     def test_offer_goes_out_without_prices(self):
         call = self.send(FakeSite({}, broken=True))
@@ -111,13 +111,14 @@ class TradeValueTests(unittest.TestCase):
         bot = object.__new__(engine.MangaMinerBot)
         bot.session, bot._side_session = site, Mock(return_value=side)
         call = self.send(site, bot)
-        self.assertIn("обычно 3 S", call.args[2][0])
+        self.assertIn("≈ 3 S", call.args[2][0])
         self.assertFalse([u for u in site.asked if "price-history" in u])
         bot._side_session.side_effect = OSError("no proxy")
         self.assertEqual(self.send(site, bot).args[2], ["«Небо»"])  # the offer itself still goes out
 
     def test_card_without_sales(self):
-        self.assertIn("не продавалась", value_text({"price": None, "count": 0, "last": "", "want": 1, "give": 2}))
+        self.assertEqual(value_text({"price": None, "count": 0, "want": 1, "give": 2}), "\n   давно не продавалась · хотят 1, отдают 2")
+        self.assertEqual(value_text({"price": "2 E", "count": 1, "want": None, "give": None}), "\n   ≈ 2 E (мало продаж)")
 
 
 class CleanerTests(unittest.TestCase):

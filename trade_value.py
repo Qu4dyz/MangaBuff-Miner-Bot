@@ -40,20 +40,19 @@ def _read(session, url, deadline, **kw):
 
 
 def card_value(session, card_id, deadline):
-    """{'value', 'price', 'count', 'last', 'want', 'give'} of one card, or None when its sales could not be read."""
+    """{'value', 'price', 'count', 'want', 'give'} of one card, or None when its sales could not be read."""
     history = _read(session, f"{SITE}/market/cards/{card_id}/price-history?days=60&source=market", deadline, headers=_AJAX)
     if history is None:
         return None
     data = history.json()
     sale = usual_sale(data.get("recent_sales"))
-    last = (data.get("stats") or {}).get("last") or {}
     page = _read(session, f"{SITE}/cards/{card_id}/users", deadline)
 
     def people(label):
         found = page is not None and re.search(label.replace(" ", r"\s+") + r"\s*\((\d+)\)", page.text)
         return int(found.group(1)) if found else None
     return {"value": sale and sale[0], "price": sale and sale[1], "count": int(data.get("count") or 0),
-            "last": str(last.get("sold_at") or "")[:10], "want": people("Хотят получить"), "give": people("Готовы обменять")}
+            "want": people("Хотят получить"), "give": people("Готовы обменять")}
 
 
 def trade_values(session, cards):
@@ -74,20 +73,10 @@ def trade_values(session, cards):
 
 
 def value_text(v):
-    """Two short lines under a card's name."""
-    day = f"{v['last'][8:]}.{v['last'][5:7]}"
-    if not v["price"]:
-        price = "за 60 дней не продавалась"
-    elif v["count"] < 2:
-        price = f"одна продажа за 60 дней: {v['price']} ({day})"
-    elif v["count"] < 3:
-        price = f"две продажи за 60 дней, меньшая: {v['price']} (последняя {day})"
-    else:
-        price = f"обычно {v['price']}, продаж за 60 дней: {v['count']} (последняя {day})"
-    text = "\n   💰 " + price
-    if v["want"] is not None and v["give"] is not None:
-        text += f"\n   👥 хотят {v['want']}, готовы отдать {v['give']}"
-    return text
+    """One short line under a card's name: «≈ 1 C · хотят 330, отдают 33»."""
+    price = f"≈ {v['price']}" + (" (мало продаж)" if v["count"] < 3 else "") if v["price"] else "давно не продавалась"
+    people = f" · хотят {v['want']}, отдают {v['give']}" if v["want"] is not None and v["give"] is not None else ""
+    return f"\n   {price}{people}"
 
 
 def verdict(values, receive, give):
@@ -95,20 +84,18 @@ def verdict(values, receive, give):
     if not values or not receive or not give:
         return None
     sides = [[values.get(c.get("id")) for c in side] for side in (receive, give)]
-    unread = sum(1 for side in sides for v in side if not v)
-    if unread:
-        return f"По цене не сравнить: не удалось узнать цену карт — {unread}."
-    unknown = sum(1 for side in sides for v in side if not v["value"])
-    if unknown:
-        return f"По цене не сравнить: карт без продаж — {unknown}. Смотри, какую карту больше хотят."
+    if any(not v for side in sides for v in side):
+        return "Цены узнал не у всех карт, сравнить не могу."
+    if any(not v["value"] for side in sides for v in side):
+        return "По цене не сравнить, смотри, какую карту больше хотят."
     got, given = (sum(v["value"] for v in side) for side in sides)
     ratio = got / given
     if ratio >= 1.3:
-        text = f"По продажам получаешь дороже примерно в {ratio:.1f} раза"
+        text = f"Получаешь дороже в {ratio:.1f} раза"
     elif ratio <= 1 / 1.3:
-        text = f"По продажам отдаёшь дороже примерно в {1 / ratio:.1f} раза"
+        text = f"Отдаёшь дороже в {1 / ratio:.1f} раза"
     else:
-        text = "По продажам примерно поровну"
+        text = "Примерно поровну"
     if any(v["count"] < 3 for side in sides for v in side):
-        text += ", но продаж мало — оценка грубая"
+        text += ", но продаж мало"
     return text.replace(".", ",") + "."

@@ -499,8 +499,8 @@ class TelegramNotifier:
         """
         Notify about a trade offer with clear visual separation:
         1) text summary + link
-        2) album/photo «📥 ВЫ ПОЛУЧИТЕ»
-        3) album/photo «📤 ВЫ ОТДАДИТЕ»
+        2) album/photo «📥 Получишь»
+        3) album/photo «📤 Отдашь»
         The offer counts as delivered once the text is: a refused picture must not send it again and again.
         """
         recv_photos = [p for p in (receive_photos or []) if p]
@@ -508,26 +508,24 @@ class TelegramNotifier:
         if not recv_photos and photo_bytes:
             recv_photos = [photo_bytes]
 
-        header = "🤝 <b>Новое предложение обмена</b>\n"
-        if user_name:
-            header += f"👤 <b>Пользователь:</b> <code>{escape(str(user_name))}</code>\n"
+        header = f"🤝 <b>Обмен от {escape(str(user_name or 'Пользователь'))}</b>\n"
         if receive_cards:
             cards_str = "\n• " + "\n• ".join(escape(str(card)) for card in receive_cards)
-            header += f"📥 <b>Вы получите ({len(receive_cards)}):</b>{cards_str}\n"
+            header += f"📥 <b>Получишь:</b>{cards_str}\n"
         if give_cards:
             cards_str = "\n• " + "\n• ".join(escape(str(card)) for card in give_cards)
-            header += f"📤 <b>Вы отдадите ({len(give_cards)}):</b>{cards_str}\n"
+            header += f"📤 <b>Отдашь:</b>{cards_str}\n"
         if verdict:
             header += f"⚖️ <b>{escape(verdict)}</b>\n"
-        header += f'🔗 <a href="https://mangabuff.ru/trades/{trade_id}">Открыть обмен на сайте</a>'
+        header += f'🔗 <a href="https://mangabuff.ru/trades/{trade_id}">Открыть обмен</a>'
 
         # Always send text first so sides stay readable even without photos
         success, detail = self.send_message(header, disable_preview=True, wait=wait)
         if not success:
             return False, detail
 
-        for photos, label in ((recv_photos, "📥 <b>ВЫ ПОЛУЧИТЕ</b>"),
-                              (give_photos_list, "📤 <b>ВЫ ОТДАДИТЕ</b>")):
+        for photos, label in ((recv_photos, "📥 <b>Получишь</b>"),
+                              (give_photos_list, "📤 <b>Отдашь</b>")):
             for offset in range(0, len(photos), 10):
                 success, detail = self.send_media_group(
                     photos[offset:offset + 10], caption=f"{label} ({len(photos)})",
