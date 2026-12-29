@@ -227,6 +227,8 @@ class NewYearEventMixin:
         page, state = self._newyear_page("/new-years-start", "data-new-year-state")
         if not state:
             return
+        if not self._playing():
+            return
         if not state["quest"]["started"]:
             data = self._newyear_post("/new-years-start/start", {}, page)
             state = data.get("state") or data

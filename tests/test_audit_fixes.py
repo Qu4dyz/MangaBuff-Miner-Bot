@@ -450,7 +450,7 @@ class PartialAnswerTests(unittest.TestCase):
         raw.request.side_effect = RuntimeError("CONNECT tunnel failed")
         g = GuardedSession(raw, should_abort=cancelled.is_set)
         g.PROXY_RETRY_MARKERS = ("CONNECT tunnel failed",)
-        with patch("http_session.random.uniform", return_value=0.001),                 patch("http_session.time.sleep", side_effect=lambda s: cancelled.set()):
+        with patch("http_session.random.uniform", return_value=0.2),                 patch("http_session.time.sleep", side_effect=lambda s: cancelled.set()):
             with self.assertRaises(RuntimeError):
                 g._raw_request("POST", "https://mangabuff.ru/action", timeout=1)
         self.assertEqual(raw.request.call_count, 1)
