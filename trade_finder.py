@@ -170,9 +170,20 @@ class TradeFinderMixin:
                 return False
             values = trade_values(self.session, [{"id": give["card_id"]}, {"id": get["card_id"]}])
             v_give, v_get = values.get(give["card_id"]), values.get(get["card_id"])
-            if is_fair(v_give, v_get) and self._tell_found_trade(uid, name, give, get, v_give, v_get):
+            if not is_fair(v_give, v_get):
+                continue
+            if not self._takes_offers(uid):
+                return False
+            if self._tell_found_trade(uid, name, give, get, v_give, v_get):
                 return True
         return False
+
+    def _takes_offers(self, uid):
+        """False when the site shows a notice instead of the offer form: «разрешил отправлять обмены только друзьям»."""
+        page = self.session.get(f"{SITE}/trades/offers/{uid}", timeout=15)
+        if page.status_code != 200 or is_anti_bot_page(page):
+            raise ValueError(f"offer page HTTP {page.status_code}")
+        return not BeautifulSoup(page.text, "html.parser").select_one(".trade__block.info-block")
 
     def _tell_found_trade(self, uid, name, give, get, v_give, v_get):
         """One Telegram message: both cards side by side, the text under them."""

@@ -171,6 +171,14 @@ class FinderTests(unittest.TestCase):
             self.assertFalse(self.bot.find_trade_now())
         self.assertEqual(tries.call_count, 2)
 
+    def test_a_person_who_takes_offers_only_from_friends_is_not_shown(self):
+        closed = PEOPLE + '<div class="trade__block text-center info-block">Пользователь разрешил отправлять обмены только друзьям</div>'
+        self.bot.session.get.side_effect = lambda url, **kw: Mock(
+            status_code=200, headers={}, url="", content=b"", text=closed if "/trades/offers/7" in url else PEOPLE)
+        self.run_once({100: value(5), 200: value(6)})
+        self.bot.notifier.send_photo.assert_not_called()
+        self.assertEqual(list(self.state["seen"]), ["7"])
+
     def test_a_person_remembered_by_the_other_search_is_kept(self):
         post = self.bot.management_post
 
