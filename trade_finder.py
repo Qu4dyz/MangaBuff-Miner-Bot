@@ -1,8 +1,8 @@
 """Looks for trades by itself: someone online wants an unlocked card of mine and has an unlocked card I want.
 
 The search only reads. The offer is always sent by the person from the site; the bot just says whom to look at.
-The «Больше не хочу» button under a found trade is answered by the program that reads this Telegram bot's updates:
-it runs `python trade_finder.py want <card_id> <0|1>`.
+The «Больше не хочу» button under a found trade is shown only with the setting trade_want_button: the program that reads
+this Telegram bot's updates has to answer it with `python trade_finder.py want <card_id> <0|1>`.
 The site does the matching: /cards-filter/<owner>?is_trade=1&with_user=<other> with want=1 lists the owner's cards
 the other one wants (checked on known pairs, 2026-12-30).
 """
@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 from data_management import DataManager
 from http_session import create_raw_session, is_anti_bot_page, load_cookies_into
-from trade_value import RANK_VALUE, trade_values
+from trade_value import RANK_VALUE, trade_values, verdict
 from utils import normalize_proxy_url
 
 SITE = "https://mangabuff.ru"
@@ -141,17 +141,27 @@ class TradeFinderMixin:
 
     def _tell_found_trade(self, uid, name, give, get, v_give, v_get):
         """One Telegram message: both cards side by side, the text under them."""
-        def line(card, v):
+        def line(card, v, owner):
             price = f"≈ {v['price']}" if v["price"] else "давно не продавалась"
             number = f" #{int(card['copy_number']):06d}" if card.get("copy_number") else ""
-            # battle: the card's arena stats, null on a card that is not awakened
-            return f"<b>{escape(card.get('card_name') or 'Карта')}</b>{number} · {price}" + (" · ✨ пробуждена" if card.get("battle") else "")
-        text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n⬅️ Получишь: {line(get, v_get)}\n➡️ Отдашь: {line(give, v_give)}\n\n"
-                "Его карта в обмене уже выбрана.")
-        buttons = {"inline_keyboard": [
-            # card_user_id: the site itself puts this card of theirs into the offer
-            [{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}],
-            [{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}]]}
+            # ?card= puts this card first in the inventory; mine has the lock button there
+            card_line = (f'<a href="{SITE}/users/{owner}/cards?card={card["card_id"]}">{escape(card.get("card_name") or "Карта")}</a>'
+                         f"{number} · {price}")
+            battle = card.get("battle")  # the arena stats, null on a card that is not awakened
+            if battle:
+                seal = battle.get("seal") or {}
+                card_line += (f"\n✨ Пробуждена: атака {battle.get('attack')}, здоровье {battle.get('health')}, крит {battle.get('crit_chance')}%"
+                              + (f"\n{escape(seal['name'])}: {escape(seal.get('short') or '')}" if seal.get("name") else ""))
+            return card_line
+        summary = verdict({get["card_id"]: v_get, give["card_id"]: v_give}, [{"id": get["card_id"]}], [{"id": give["card_id"]}]
+                          ) if v_get["value"] and v_give["value"] else "По цене не сравнить."
+        text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n<b>Получишь:</b> {line(get, v_get, uid)}\n\n"
+                f"<b>Отдашь:</b> {line(give, v_give, self.user_id)}\n\n⚖️ {summary}")
+        # card_user_id: the site itself puts this card of theirs into the offer
+        rows = [[{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}]]
+        if DataManager.get_setting("trade_want_button", False):
+            rows.append([{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}])
+        buttons = {"inline_keyboard": rows}
         photos = [p for p in (self._download_image_bytes(f"/img/cards/{c['image'].split('/')[-1]}", referer=SITE + "/trades")
                               for c in (get, give) if c.get("image")) if p]
         picture = join_photos(*photos) if len(photos) == 2 else None

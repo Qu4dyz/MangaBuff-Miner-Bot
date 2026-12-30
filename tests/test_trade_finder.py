@@ -13,6 +13,9 @@ PEOPLE = '''<div class="profile__friends">
 <div class="profile__friends-trade-lock profile__friends-trade-lock--closed"></div><div class="profile__friends-name">Закрыт</div></a></div>'''
 
 
+SEAL = {"name": "Печать мести", "short": "Урон <после> смерти", "description": "d"}
+
+
 def card(cid, rank="A", **kw):
     return {"id": cid * 10, "card_id": cid, "card_name": f"К{cid}", "rank": rank, "image": "a.png", **kw}
 
@@ -108,9 +111,8 @@ class FinderTests(unittest.TestCase):
         self.assertIn("Обмен с Аня", text)
         self.bot.notifier.send_message.assert_not_called()  # one message, not two
         self.assertLess(text.index("К200"), text.index("К100"))  # what I get goes first
-        (trade,), (unwant,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        ((trade,),) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertTrue(trade["url"].endswith("/trades/offers/7?card_user_id=2000"))
-        self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
         self.assertTrue(all(d["is_locked"] == 0 for _, d in self.asked))
         self.assertIn(("7?is_trade=1&with_user=1", {"per_page": 70, "page": 1, "is_locked": 0, "want": 1}), self.asked)
         self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (1, ["7"]))
@@ -134,16 +136,28 @@ class FinderTests(unittest.TestCase):
     def test_without_pictures_the_text_still_goes(self):
         self.bot._download_image_bytes.return_value = None
         self.run_once({100: value(5), 200: value(6)})
-        self.assertIn("Получишь: <b>К200</b>", self.bot.notifier.send_message.call_args.args[0])
+        self.assertIn(">К200</a>", self.bot.notifier.send_message.call_args.args[0])
 
     def test_copy_numbers_are_shown_and_only_an_awakened_card_is_marked(self):
         self.bot.management_post = lambda url, data: {"total": 1, "data": [
-            card(200, copy_number=1212, battle={"attack": 107}) if "/7?" in url else card(100, copy_number=45, battle=None)]}
+            card(200, copy_number=1212, battle={"attack": 107, "health": 980, "crit_chance": 13, "seal": SEAL}) if "/7?" in url else card(100, copy_number=45, battle=None)]}
         self.run_once({100: value(5), 200: value(6)})
         text = self.bot.notifier.send_photo.call_args.kwargs["caption"]
-        self.assertIn("Получишь: <b>К200</b> #001212 · ≈ 6 E · ✨ пробуждена\n", text)
-        self.assertIn("Отдашь: <b>К100</b> #000045 · ≈ 5 E\n", text)
+        self.assertIn('Получишь:</b> <a href="https://mangabuff.ru/users/7/cards?card=200">К200</a> #001212 · ≈ 6 E\n'
+                      "✨ Пробуждена: атака 107, здоровье 980, крит 13%\nПечать мести: Урон &lt;после&gt; смерти\n", text)
+        self.assertIn('Отдашь:</b> <a href="https://mangabuff.ru/users/1/cards?card=100">К100</a> #000045 · ≈ 5 E\n\n⚖️ Примерно поровну', text)
+        self.assertEqual(text.count("Пробуждена"), 1)
         self.assertNotIn("хотят", text)
+
+    def test_the_unwant_button_needs_a_program_that_answers_it(self):
+        self.saved["trade_want_button"] = True
+        self.run_once({100: value(5), 200: value(6)})
+        unwant = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"][1][0]
+        self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
+
+    def test_a_card_without_sales_is_not_compared_by_price(self):
+        self.run_once({100: value(None), 200: value(None, want=50)})
+        self.assertIn("⚖️ По цене не сравнить.", self.bot.notifier.send_photo.call_args.kwargs["caption"])
 
     def test_unsent_message_is_not_counted(self):
         self.bot.notifier.send_message.return_value = self.bot.notifier.send_photo.return_value = (False, "нет связи")
