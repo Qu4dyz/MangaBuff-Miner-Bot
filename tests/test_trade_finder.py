@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import engine
-from trade_finder import MESSAGES_A_DAY, is_fair, join_photos, pairs, parse_people, set_want
+from trade_finder import MESSAGES_A_DAY, find_now, is_fair, join_photos, pairs, parse_people, set_want
 
 PEOPLE = '''<div class="profile__friends">
 <a class="profile__friends-item profile__friends-item--online" data-user-id="7"><div class="profile__friends-name"> Аня </div></a>
@@ -77,7 +77,7 @@ class WantTests(unittest.TestCase):
 
 class FinderTests(unittest.TestCase):
     def setUp(self):
-        self.saved = {}
+        self.saved, self.state = {}, {}
         b = self.bot = object.__new__(engine.MangaMinerBot)
         b.user_id, b.log, b.notifier, b.session = 1, Mock(), Mock(), Mock()
         b._alive, b._download_image_bytes = lambda: True, Mock(return_value=b"x")
@@ -95,7 +95,8 @@ class FinderTests(unittest.TestCase):
             return {"data": rows, "total": len(rows)}
         b.management_post = post
         for p in (patch("trade_finder.DataManager.get_setting", side_effect=lambda k, d=None: self.saved.get(k, d)),
-                  patch("trade_finder.DataManager.set_setting", side_effect=self.saved.__setitem__),
+                  patch("trade_finder.DataManager.load_json", side_effect=lambda f: dict(self.state)),
+                  patch("trade_finder.DataManager.save_json", side_effect=lambda f, d: self.state.update(d)),
                   patch("trade_finder.join_photos", return_value=b"both")):
             p.start()
             self.addCleanup(p.stop)
@@ -115,20 +116,20 @@ class FinderTests(unittest.TestCase):
         self.assertTrue(trade["url"].endswith("/trades/offers/7?card_user_id=2000"))
         self.assertTrue(all(d["is_locked"] == 0 for _, d in self.asked))
         self.assertIn(("7?is_trade=1&with_user=1", {"per_page": 70, "page": 1, "is_locked": 0, "want": 1}), self.asked)
-        self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (1, ["7"]))
+        self.assertEqual((self.state["sent"], list(self.state["seen"])), (1, ["7"]))
         self.run_once({100: value(5), 200: value(6)})
         self.bot.notifier.send_photo.assert_called_once()  # the same person is not offered again
 
     def test_a_bad_deal_is_silent_and_the_person_is_remembered(self):
         self.run_once({100: value(50), 200: value(6)})
         self.bot.notifier.send_photo.assert_not_called()
-        self.assertEqual((self.saved["trade_finder"]["sent"], list(self.saved["trade_finder"]["seen"])), (0, ["7"]))
+        self.assertEqual((self.state.get("sent", 0), list(self.state["seen"])), (0, ["7"]))
 
     def test_no_requests_in_cup_hours_over_the_limit_or_too_soon(self):
         self.bot._msk_now = lambda: datetime.datetime(2026, 12, 30, 20)
         self.run_once({})
         self.bot._msk_now = lambda: datetime.datetime(2026, 12, 30, 12)
-        self.saved["trade_finder"] = {"day": "2026-12-30", "sent": MESSAGES_A_DAY, "seen": {}}
+        self.state = {"day": "2026-12-30", "sent": MESSAGES_A_DAY}
         self.run_once({})
         self.bot.run_trade_finder()
         self.assertEqual(self.asked, [])
@@ -152,8 +153,45 @@ class FinderTests(unittest.TestCase):
     def test_the_unwant_button_needs_a_program_that_answers_it(self):
         self.saved["trade_want_button"] = True
         self.run_once({100: value(5), 200: value(6)})
-        unwant = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"][1][0]
+        _, (unwant,), (more,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual(more["callback_data"], "mb_find")
         self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
+
+    def test_a_search_by_hand_ignores_the_daily_limit_and_stops_at_the_first_trade(self):
+        self.state = {"day": "2026-12-30", "sent": MESSAGES_A_DAY}
+        with patch("trade_finder.trade_values", return_value={100: value(5), 200: value(6)}):
+            self.assertTrue(self.bot.find_trade_now())
+        self.bot.notifier.send_photo.assert_called_once()
+        self.assertEqual((self.state["sent"], list(self.state["seen"])), (MESSAGES_A_DAY, ["7"]))
+
+    def test_a_search_by_hand_gives_up_in_time(self):
+        clock = iter(range(0, 1000, 25))
+        with patch("trade_finder.time", Mock(time=lambda: next(clock))), patch.object(self.bot, "_try_to_find_trade", return_value=False) as tries:
+            self.assertFalse(self.bot.find_trade_now())
+        self.assertEqual(tries.call_count, 2)
+
+    def find_by_hand(self, found=False, hour=12, text='<meta name="csrf-token" content="t"><a href="/users/5">'):
+        notifier, side = Mock(), Mock()
+        side.get.return_value.text = text
+        with patch("tg_notifier.get_notifier", return_value=notifier), patch("trade_finder.site_session", return_value=side), \
+                patch("datetime.datetime", Mock(now=lambda tz: Mock(hour=hour))), \
+                patch.object(engine.MangaMinerBot, "find_trade_now", return_value=found) as search:
+            try:
+                find_now()
+            except SystemExit:
+                pass
+        return search, notifier.send_message
+
+    def test_every_outcome_of_a_search_by_hand_is_told(self):
+        search, told = self.find_by_hand()
+        self.assertIn("не нашлось", told.call_args.args[0])
+        search, told = self.find_by_hand(found=True)
+        told.assert_not_called()  # the trade itself was the message
+        search, told = self.find_by_hand(hour=20)
+        search.assert_not_called()
+        self.assertIn("кубок", told.call_args.args[0])
+        search, told = self.find_by_hand(text="guest")
+        self.assertIn("не ответил", told.call_args.args[0])
 
     def test_a_card_without_sales_is_not_compared_by_price(self):
         self.run_once({100: value(None), 200: value(None, want=50)})
@@ -162,7 +200,7 @@ class FinderTests(unittest.TestCase):
     def test_unsent_message_is_not_counted(self):
         self.bot.notifier.send_message.return_value = self.bot.notifier.send_photo.return_value = (False, "нет связи")
         self.run_once({100: value(5), 200: value(6)})
-        self.assertEqual(self.saved["trade_finder"]["sent"], 0)
+        self.assertEqual(self.state.get("sent", 0), 0)
 
 
 if __name__ == "__main__":

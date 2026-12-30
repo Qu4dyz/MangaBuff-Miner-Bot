@@ -1,14 +1,16 @@
 """Looks for trades by itself: someone online wants an unlocked card of mine and has an unlocked card I want.
 
 The search only reads. The offer is always sent by the person from the site; the bot just says whom to look at.
-The «Больше не хочу» button under a found trade is shown only with the setting trade_want_button: the program that reads
-this Telegram bot's updates has to answer it with `python trade_finder.py want <card_id> <0|1>`.
+The «Больше не хочу» and «Найти ещё» buttons under a found trade are shown only with the setting trade_want_button: the
+program that reads this Telegram bot's updates has to answer them with `python trade_finder.py want <card_id> <0|1>`
+and `python trade_finder.py find`.
 The site does the matching: /cards-filter/<owner>?is_trade=1&with_user=<other> with want=1 lists the owner's cards
 the other one wants (checked on known pairs, 2026-12-30).
 """
 import io
 import os
 import random
+import re
 import sys
 import time
 from html import escape
@@ -16,7 +18,7 @@ from html import escape
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
-from data_management import DataManager
+from data_management import DATA_FILE, DataManager
 from http_session import create_raw_session, is_anti_bot_page, load_cookies_into
 from trade_value import RANK_VALUE, trade_values, verdict
 from utils import normalize_proxy_url
@@ -25,6 +27,9 @@ SITE = "https://mangabuff.ru"
 EVERY_SEC = 10 * 60
 MESSAGES_A_DAY = 5
 FORGET_DAYS = 30  # the same person is not looked at again sooner
+SEARCH_SEC = 60  # how long a search asked for by hand keeps trying
+# Not in the settings: a search by hand is another process, and two processes writing the settings can undo each other
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "trade_finder.json")
 
 
 def parse_people(html):
@@ -102,42 +107,57 @@ class TradeFinderMixin:
         return body.get("data") or [], int(body.get("total") or 0)
 
     def run_trade_finder(self):
-        """One of my unlocked cards, one person who wants it, at most one message."""
+        """The search by itself: one try every EVERY_SEC, MESSAGES_A_DAY at most."""
         if time.time() - getattr(self, "_trade_finder_at", 0) < EVERY_SEC or 19 <= self._msk_now().hour < 22:
             return
         self._trade_finder_at = time.time()
         today = self._msk_now().strftime("%Y-%m-%d")
-        state = DataManager.get_setting("trade_finder") or {}
+        state = DataManager.load_json(STATE_FILE)
         sent = state.get("sent", 0) if state.get("day") == today else 0
         if sent >= MESSAGES_A_DAY or not self.user_id or not self.notifier.can_send():
             return
-        seen = {uid: at for uid, at in (state.get("seen") or {}).items() if time.time() - at < FORGET_DAYS * 86400}
+        if self._try_to_find_trade():
+            DataManager.save_json(STATE_FILE, {"day": today, "sent": sent + 1})
+
+    def find_trade_now(self):
+        """Asked for by hand: tries until something is found or SEARCH_SEC is over. Returns whether a trade was sent."""
+        until = time.time() + SEARCH_SEC
+        while time.time() < until:
+            if self._try_to_find_trade():
+                return True
+            time.sleep(1)
+        return False
+
+    def _try_to_find_trade(self):
+        """One of my unlocked cards, one person who wants it, at most one message. True when it was sent."""
+        seen = {uid: at for uid, at in (DataManager.load_json(STATE_FILE).get("seen") or {}).items()
+                if time.time() - at < FORGET_DAYS * 86400}
         me = int(self.user_id)
 
         cards, total = self._tradable(me)
         if total > 70:
             cards, _ = self._tradable(me, page=random.randint(1, (total + 69) // 70))
         if not cards:
-            return
+            return False
         page = self.session.get(f"{SITE}/cards/{random.choice(cards)['card_id']}/offers/want", timeout=15)
         if page.status_code != 200 or is_anti_bot_page(page):
-            return
+            return False
         people = [p for p in parse_people(page.text) if p[0] != me and str(p[0]) not in seen]
         if not people:
-            return
+            return False
         uid, name = random.choice(people)
         theirs, _ = self._tradable(uid, me)
         mine = self._tradable(me, uid)[0] if theirs else []
         seen[str(uid)] = int(time.time())
+        DataManager.save_json(STATE_FILE, {"seen": seen})
         for give, get in pairs(mine, theirs)[:2]:
             if not self._alive():
-                return
+                return False
             values = trade_values(self.session, [{"id": give["card_id"]}, {"id": get["card_id"]}])
             v_give, v_get = values.get(give["card_id"]), values.get(get["card_id"])
             if is_fair(v_give, v_get) and self._tell_found_trade(uid, name, give, get, v_give, v_get):
-                sent += 1
-                break
-        DataManager.set_setting("trade_finder", {"day": today, "sent": sent, "seen": seen})
+                return True
+        return False
 
     def _tell_found_trade(self, uid, name, give, get, v_give, v_get):
         """One Telegram message: both cards side by side, the text under them."""
@@ -161,6 +181,7 @@ class TradeFinderMixin:
         rows = [[{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}]]
         if DataManager.get_setting("trade_want_button", False):
             rows.append([{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}])
+            rows.append([{"text": "🔎 Найти ещё", "callback_data": "mb_find"}])
         buttons = {"inline_keyboard": rows}
         photos = [p for p in (self._download_image_bytes(f"/img/cards/{c['image'].split('/')[-1]}", referer=SITE + "/trades")
                               for c in (get, give) if c.get("image")) if p]
@@ -175,11 +196,42 @@ class TradeFinderMixin:
         return True
 
 
-if __name__ == "__main__":
-    load_dotenv()
-    _, command, card, on = sys.argv
-    if command != "want" or on not in ("0", "1"):
-        sys.exit(2)
+def find_now():
+    """The search by hand, in its own process next to the running bot. Every outcome is told in Telegram."""
+    from datetime import datetime, timedelta, timezone
+    from engine import MangaMinerBot  # not at the top: engine imports this file
+    from tg_notifier import get_notifier
+    notifier = get_notifier()
+    if 19 <= datetime.now(timezone(timedelta(hours=3))).hour < 22:
+        notifier.send_message("🔎 Сейчас идёт кубок, поиск обменов ему мешал бы. Нажми после 22:00 по Москве.", wait=True)
+        return
+    try:
+        bot = object.__new__(MangaMinerBot)  # no __init__: it would start a second full bot
+        bot.session, bot.notifier, bot.log, bot._alive = site_session(), notifier, print, lambda: True
+        page = bot.session.get(SITE + "/balance", timeout=15).text
+        bot.csrf_token = re.search(r'csrf-token" content="([^"]+)"', page).group(1)
+        bot.user_id = int(re.search(r"/users/(\d+)", page).group(1))
+        found = bot.find_trade_now()
+    except Exception as e:
+        print(f"trade search failed: {type(e).__name__}: {e}", file=sys.stderr)
+        notifier.send_message("🔎 Сайт не ответил, поиск обменов не получился. Попробуй ещё раз.", wait=True)
+        sys.exit(1)
+    if not found:
+        notifier.send_message("🔎 За минуту подходящего обмена не нашлось.", wait=True, reply_markup={
+            "inline_keyboard": [[{"text": "🔎 Искать ещё", "callback_data": "mb_find"}]]})
+
+
+def site_session():
     side = create_raw_session(proxy=normalize_proxy_url(os.getenv("MANGABUFF_PROXY") or os.getenv("PROXY") or DataManager.get_setting("proxy")))
     load_cookies_into(side, DataManager.load_session()["cookies"])
-    set_want(side, int(card), on == "1")
+    return side
+
+
+if __name__ == "__main__":
+    load_dotenv()
+    if sys.argv[1:] == ["find"]:
+        find_now()
+    elif len(sys.argv) == 4 and sys.argv[1] == "want" and sys.argv[3] in ("0", "1"):
+        set_want(site_session(), int(sys.argv[2]), sys.argv[3] == "1")
+    else:
+        sys.exit(2)
