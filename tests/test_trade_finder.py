@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import engine
-from trade_finder import MESSAGES_A_DAY, find_now, is_fair, join_photos, pairs, parse_people, set_want
+from trade_finder import BUSY_PAUSE, MESSAGES_A_DAY, TRY_PAUSE, find_now, is_fair, join_photos, pairs, parse_people, set_want
 
 PEOPLE = '''<div class="profile__friends">
 <a class="profile__friends-item profile__friends-item--online" data-user-id="7"><div class="profile__friends-name"> Аня </div></a>
@@ -165,10 +165,23 @@ class FinderTests(unittest.TestCase):
         self.assertEqual((self.state["sent"], list(self.state["seen"])), (MESSAGES_A_DAY, ["7"]))
 
     def test_a_search_by_hand_gives_up_in_time(self):
-        clock = iter(range(0, 1000, 25))
+        clock = iter(range(0, 1000, 50))
         with patch("trade_finder.time", Mock(time=lambda: next(clock))), patch.object(self.bot, "_try_to_find_trade", return_value=False) as tries:
             self.assertFalse(self.bot.find_trade_now())
         self.assertEqual(tries.call_count, 2)
+
+    def test_a_busy_site_is_waited_out(self):
+        sleep = Mock()
+        with patch("trade_finder.time.sleep", sleep), \
+                patch.object(self.bot, "_try_to_find_trade", side_effect=[ValueError("HTTP 429"), False, True]):
+            self.assertTrue(self.bot.find_trade_now())
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [BUSY_PAUSE, TRY_PAUSE])
+
+    def test_a_site_that_never_answered_is_an_error(self):
+        clock = iter(range(0, 1000, 50))
+        with patch("trade_finder.time", Mock(time=lambda: next(clock))), \
+                patch.object(self.bot, "_try_to_find_trade", side_effect=ValueError("HTTP 429")), self.assertRaises(ValueError):
+            self.bot.find_trade_now()
 
     def find_by_hand(self, found=False, hour=12, text='<meta name="csrf-token" content="t"><a href="/users/5">'):
         notifier, side = Mock(), Mock()
@@ -191,7 +204,7 @@ class FinderTests(unittest.TestCase):
         search.assert_not_called()
         self.assertIn("кубок", told.call_args.args[0])
         search, told = self.find_by_hand(text="guest")
-        self.assertIn("не ответил", told.call_args.args[0])
+        self.assertIn("не пускал", told.call_args.args[0])
 
     def test_a_card_without_sales_is_not_compared_by_price(self):
         self.run_once({100: value(None), 200: value(None, want=50)})

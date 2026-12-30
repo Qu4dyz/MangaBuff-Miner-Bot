@@ -27,7 +27,8 @@ SITE = "https://mangabuff.ru"
 EVERY_SEC = 10 * 60
 MESSAGES_A_DAY = 5
 FORGET_DAYS = 30  # the same person is not looked at again sooner
-SEARCH_SEC = 60  # how long a search asked for by hand keeps trying
+SEARCH_SEC = 120  # how long a search asked for by hand keeps trying
+TRY_PAUSE, BUSY_PAUSE = 3, 20  # the site answers 429 when this search and the running bot together ask too often
 # Not in the settings: a search by hand is another process, and two processes writing the settings can undo each other
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "trade_finder.json")
 
@@ -121,27 +122,37 @@ class TradeFinderMixin:
 
     def find_trade_now(self):
         """Asked for by hand: tries until something is found or SEARCH_SEC is over. Returns whether a trade was sent."""
-        until = time.time() + SEARCH_SEC
+        until, error, looked = time.time() + SEARCH_SEC, None, False
         while time.time() < until:
-            if self._try_to_find_trade():
-                return True
-            time.sleep(1)
+            try:
+                if self._try_to_find_trade():
+                    return True
+                looked = True
+                time.sleep(TRY_PAUSE)
+            except Exception as e:  # 429 or a network blip: wait and go on
+                error = e
+                self.log(f"⏳ Поиск обменов: {type(e).__name__}: {e}. Жду и продолжаю.")
+                time.sleep(BUSY_PAUSE)
+        if error and not looked:
+            raise error
         return False
 
     def _try_to_find_trade(self):
         """One of my unlocked cards, one person who wants it, at most one message. True when it was sent."""
-        seen = {uid: at for uid, at in (DataManager.load_json(STATE_FILE).get("seen") or {}).items()
+        state = DataManager.load_json(STATE_FILE)
+        seen = {uid: at for uid, at in (state.get("seen") or {}).items()
                 if time.time() - at < FORGET_DAYS * 86400}
         me = int(self.user_id)
 
-        cards, total = self._tradable(me)
-        if total > 70:
-            cards, _ = self._tradable(me, page=random.randint(1, (total + 69) // 70))
+        # The number of my cards is remembered from the last try: one request instead of two
+        cards, total = self._tradable(me, page=random.randint(1, max(1, (state.get("total", 0) + 69) // 70)))
+        if total != state.get("total"):
+            DataManager.save_json(STATE_FILE, {"total": total})
         if not cards:
             return False
         page = self.session.get(f"{SITE}/cards/{random.choice(cards)['card_id']}/offers/want", timeout=15)
         if page.status_code != 200 or is_anti_bot_page(page):
-            return False
+            raise ValueError(f"people page HTTP {page.status_code}")
         people = [p for p in parse_people(page.text) if p[0] != me and str(p[0]) not in seen]
         if not people:
             return False
@@ -214,10 +225,10 @@ def find_now():
         found = bot.find_trade_now()
     except Exception as e:
         print(f"trade search failed: {type(e).__name__}: {e}", file=sys.stderr)
-        notifier.send_message("🔎 Сайт не ответил, поиск обменов не получился. Попробуй ещё раз.", wait=True)
+        notifier.send_message("🔎 Сайт две минуты не пускал, поэтому обмен не нашёл. Нажми попозже.", wait=True)
         sys.exit(1)
     if not found:
-        notifier.send_message("🔎 За минуту подходящего обмена не нашлось.", wait=True, reply_markup={
+        notifier.send_message("🔎 За две минуты подходящего обмена не нашлось.", wait=True, reply_markup={
             "inline_keyboard": [[{"text": "🔎 Искать ещё", "callback_data": "mb_find"}]]})
 
 
