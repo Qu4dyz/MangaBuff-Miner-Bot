@@ -204,7 +204,9 @@ class TradeFinderMixin:
         text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n<b>Получишь:</b> {line(get, v_get, uid)}\n\n"
                 f"<b>Отдашь:</b> {line(give, v_give, self.user_id)}\n\n⚖️ {summary}")
         # card_user_id: the site itself puts this card of theirs into the offer
-        rows = [[{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}]]
+        # The link cannot put my card in too, so its name is copied with one tap for the search on that page
+        rows = [[{"text": "📋 Скопировать название моей карты", "copy_text": {"text": give["card_name"][:256]}}]] if give.get("card_name") else []
+        rows += [[{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}]]
         if DataManager.get_setting("trade_want_button", False):
             rows.append([{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}])
             rows.append([{"text": "🔎 Найти ещё", "callback_data": "mb_find"}])

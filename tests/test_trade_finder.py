@@ -113,8 +113,9 @@ class FinderTests(unittest.TestCase):
         self.assertIn("Обмен с Аня", text)
         self.bot.notifier.send_message.assert_not_called()  # one message, not two
         self.assertLess(text.index("К200"), text.index("К100"))  # what I get goes first
-        ((trade,),) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        (copy,), (trade,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertTrue(trade["url"].endswith("/trades/offers/7?card_user_id=2000"))
+        self.assertEqual(copy["copy_text"], {"text": "К100"})  # my card: theirs is put in by the link
         self.assertTrue(all(d["is_locked"] == 0 for _, d in self.asked))
         self.assertIn(("7?is_trade=1&with_user=1", {"per_page": 70, "page": 1, "is_locked": 0, "want": 1}), self.asked)
         self.assertEqual((self.state["sent"], list(self.state["seen"])), (1, ["7"]))
@@ -154,7 +155,7 @@ class FinderTests(unittest.TestCase):
     def test_the_unwant_button_needs_a_program_that_answers_it(self):
         self.saved["trade_want_button"] = True
         self.run_once({100: value(5), 200: value(6)})
-        _, (unwant,), (more,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        _, _, (unwant,), (more,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertEqual(more["callback_data"], "mb_find")
         self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
 
