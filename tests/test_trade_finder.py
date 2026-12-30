@@ -139,6 +139,51 @@ class OfferTests(unittest.TestCase):
         self.assertEqual((self.sent, self.state), ([], {}))
 
 
+class LockTests(unittest.TestCase):
+    def setUp(self):
+        self.state = {"offers": {"7:10:20": {"at": int(time.time()), "trade": 55}}}
+        self.card, self.status, self.sent_page, self.locks = {"id": 20, "card_name": "Герта", "is_lock": 0}, "accepted", "", []
+        b = self.bot = object.__new__(engine.MangaMinerBot)
+        b.user_id, b.log, b.notifier, b.session, b._alive = 1, Mock(), Mock(), Mock(), lambda: True
+        b.session.get.side_effect = lambda url, **kw: Mock(
+            status_code=200, headers={}, url="", content=b"", text=self.sent_page,
+            json=lambda: {"status": self.status, "other_user": {"name": "<R>"}})
+
+        def post(url, data, mutation=False):
+            if "lockCards" in url:
+                self.locks.append(data)
+                self.card["is_lock"] = 1
+                return {}
+            return {"data": [dict(self.card)] if self.card else []}
+        b.management_post = post
+        for p in (patch("trade_finder.DataManager.load_json", side_effect=lambda f: dict(self.state)),
+                  patch("trade_finder.DataManager.save_json", side_effect=lambda f, d: self.state.update(d))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_received_card_is_locked_one_time_only(self):
+        self.bot._lock_received()
+        self.assertEqual(self.locks, [{"is_lock": 1, "card_ids[0]": 20}])
+        self.assertIn("&lt;R&gt;", self.bot.notifier.send_message.call_args.args[0])
+        self.card["is_lock"] = 0  # the person opened it again: it stays open
+        self.bot._lock_received()
+        self.assertEqual(len(self.locks), 1)
+
+    def test_an_offer_without_an_answer_waits(self):
+        self.sent_page = '<a href="/trades/55">'
+        self.bot._lock_received()
+        self.assertEqual((self.locks, self.state["offers"]["7:10:20"].get("done")), ([], None))
+        self.bot.session.get.assert_called_once()  # the list alone, not one page per offer
+
+    def test_nothing_to_lock(self):
+        for status, lock in (("rejected", 0), ("canceled", 0), ("accepted", 1)):
+            self.setUp()
+            self.status, self.card["is_lock"] = status, lock
+            self.bot._lock_received()
+            self.assertEqual((self.locks, self.state["offers"]["7:10:20"]["done"]), ([], status))
+            self.bot.notifier.send_message.assert_not_called()
+
+
 class FinderTests(unittest.TestCase):
     def setUp(self):
         self.saved, self.state = {}, {}

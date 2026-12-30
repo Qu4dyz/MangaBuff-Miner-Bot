@@ -105,6 +105,13 @@ class Refused(Exception):
     """The offer certainly did not go out; the text is for the person."""
 
 
+def _remember_offer(key, value):
+    """value None forgets it. Reads the list again: the button and the running bot both write it."""
+    offers = {k: v for k, v in (DataManager.load_json(STATE_FILE).get("offers") or {}).items()
+              if k != key and time.time() - v["at"] < FORGET_DAYS * 86400}
+    DataManager.save_json(STATE_FILE, {"offers": {**offers, key: value} if value else offers})
+
+
 def _check_offer(session, uid, give, get):
     """Both copies are still free and the person takes offers: returns the headers to send with, else raises."""
     page = session.get(f"{SITE}/trades/offers/{uid}", timeout=10)
@@ -135,9 +142,9 @@ def send_offer(session, uid, give, get):
     """Offers my copy `give` for the person's copy `get`; returns the trade id. Raises Refused when it was not sent.
     Any other error means it may have been sent."""
     key, now = f"{uid}:{give}:{get}", int(time.time())
-    offers = {k: v for k, v in (DataManager.load_json(STATE_FILE).get("offers") or {}).items() if now - v["at"] < FORGET_DAYS * 86400}
-    if key in offers:
-        raise Refused("Этот обмен уже отправлен." if offers[key]["trade"] else
+    before = (DataManager.load_json(STATE_FILE).get("offers") or {}).get(key)
+    if before and now - before["at"] < FORGET_DAYS * 86400:
+        raise Refused("Этот обмен уже отправлен." if before["trade"] else
                       "Прошлый раз сайт не ответил, обмен мог уйти. Проверь «Отправленные» на сайте.")
     try:
         headers = _check_offer(session, uid, give, get)
@@ -146,18 +153,18 @@ def send_offer(session, uid, give, get):
     except Exception as e:
         raise Refused("Сайт не ответил, обмен не отправлен. Нажми ещё раз.") from e
     # Remembered before sending: if the answer is lost, a second press must not send the same offer again
-    DataManager.save_json(STATE_FILE, {"offers": {**offers, key: {"at": now, "trade": None}}})
+    _remember_offer(key, {"at": now, "trade": None})
     answer = session.post(f"{SITE}/trades/create", timeout=10, headers=headers, data={
         "receiver_id": uid, "creator_card_ids[]": give, "receiver_card_ids[]": get})
     if 400 <= answer.status_code < 500:
-        DataManager.save_json(STATE_FILE, {"offers": offers})
+        _remember_offer(key, None)
         try:
             reason = str(answer.json().get("message") or "")
         except (ValueError, AttributeError):
             reason = ""
         raise Refused(f"Сайт не принял обмен: {reason or answer.status_code}"[:190])
     trade = int(answer.json()["trade"]["id"])
-    DataManager.save_json(STATE_FILE, {"offers": {**offers, key: {"at": now, "trade": trade}}})
+    _remember_offer(key, {"at": now, "trade": trade})
     return trade
 
 
@@ -170,6 +177,10 @@ class TradeFinderMixin:
 
     def run_trade_finder(self):
         """The search by itself: one try every EVERY_SEC, MESSAGES_A_DAY at most."""
+        try:
+            self._lock_received()
+        except Exception as e:  # tried again on the next round
+            self.log(f"⚠️ Замок на карту из обмена: {type(e).__name__}: {e}")
         if time.time() - getattr(self, "_trade_finder_at", 0) < EVERY_SEC or 19 <= self._msk_now().hour < 22:
             return
         self._trade_finder_at = time.time()
@@ -180,6 +191,43 @@ class TradeFinderMixin:
             return
         if self._try_to_find_trade():
             DataManager.save_json(STATE_FILE, {"day": today, "sent": sent + 1})
+
+    def _lock_received(self):
+        """Offers sent with the button: once one is accepted, the card I got is locked, one time only."""
+        waiting = {k: v for k, v in (DataManager.load_json(STATE_FILE).get("offers") or {}).items() if v["trade"] and not v.get("done")}
+        if not waiting or not self.user_id:
+            return
+        page = self.session.get(f"{SITE}/trades/offers", timeout=15)
+        if page.status_code != 200 or is_anti_bot_page(page):
+            return
+        unanswered = set(re.findall(r"/trades/(\d+)", page.text))
+        for key, offer in waiting.items():
+            if str(offer["trade"]) in unanswered:
+                continue
+            if not self._alive():
+                return
+            answer = self.session.get(f"{SITE}/trades/{offer['trade']}/preview", timeout=15)
+            if answer.status_code != 200:
+                continue
+            trade = answer.json()
+            if trade.get("status") not in ("accepted", "rejected", "canceled"):
+                continue
+            if trade["status"] == "accepted":
+                copy = int(key.split(":")[2])  # a copy keeps its number when it changes hands
+                card = self._my_copy(copy)
+                if card and not int(card.get("is_lock") or 0):
+                    self.management_post(f"{SITE}/trades/lockCards", {"is_lock": 1, "card_ids[0]": copy}, mutation=True)
+                    if not int((self._my_copy(copy) or {}).get("is_lock") or 0):
+                        raise ValueError(f"card {copy} is still open")
+                    name, who = card.get("card_name") or "Карта", (trade.get("other_user") or {}).get("name") or "Пользователь"
+                    self.log(f"🔒 Обмен с {who} прошёл, карта «{name}» закрыта.")
+                    self.notifier.send_message(f"🔒 <b>Обмен с {escape(who)} прошёл</b>\nКарта «{escape(name)}» у тебя, я её закрыл.")
+            _remember_offer(key, {**offer, "done": trade["status"]})
+
+    def _my_copy(self, copy):
+        cards = self.management_post(f"{SITE}/cards-filter/{int(self.user_id)}?is_trade=1",
+                                     {"per_page": 1, "page": 1, "card_user_id": copy}).get("data") or []
+        return next((c for c in cards if int(c["id"]) == copy), None)
 
     def find_trade_now(self):
         """Asked for by hand: tries until something is found or SEARCH_SEC is over. Returns whether a trade was sent."""
