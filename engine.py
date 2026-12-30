@@ -1214,6 +1214,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 return user_name
             pdata = preview_res.json()
             user_name = pdata.get("other_user", {}).get("name", author or "Пользователь")
+            if pdata.get("status") in ("canceled", "accepted", "rejected"):
+                # Not an offer: mostly my own one that the other side has answered. The caller now tracks it,
+                # and the next check reports its status in one line
+                return user_name
 
             def _card_label(c):
                 c_name = c.get("name", "Карта")

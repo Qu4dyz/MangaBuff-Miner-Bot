@@ -200,6 +200,15 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.settings['notified_trade_ids'], ['10'])
         self.assertTrue(self.bot.notifier.notify_trade_offer.call_args.kwargs['wait'])
 
+    def test_my_own_accepted_offer_is_reported_once_as_a_result_not_as_an_offer(self):
+        notice = response('<div class="notifications__item" data-id="1"><button data-trade-id="10"></button></div>')
+        done = SimpleNamespace(status_code=200, json=lambda: {'other_user': {'name': 'User'}, 'status': 'accepted'})
+        self.bot.session.get.side_effect = lambda url, **kw: done if '/preview' in url else notice if 'notifications' in url else response()
+        for _ in range(3):
+            self.bot.check_trade_offers()
+        self.bot.notifier.notify_trade_offer.assert_not_called()
+        self.bot.notifier.notify_trade_status.assert_called_once_with('10', 'User', 'accepted')
+
     def test_club_limit_does_not_spend_crystals(self):
         soup = BeautifulSoup('<div class="club-crystals" data-contribute-url="/contribute"><div class="club-crystals__progress">Сегодня 10 / 10</div><button class="club-crystals__submit" data-item-id="1" data-version="1"></button></div>', 'html.parser')
         self.bot._process_crystal_contributions(soup, 'https://mangabuff.ru/clubs/test/boost')
