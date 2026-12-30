@@ -1,9 +1,9 @@
 """Looks for trades by itself: someone online wants an unlocked card of mine and has an unlocked card I want.
 
-The search only reads. The offer is always sent by the person from the site; the bot just says whom to look at.
-The «Больше не хочу» and «Найти ещё» buttons under a found trade are shown only with the setting trade_want_button: the
-program that reads this Telegram bot's updates has to answer them with `python trade_finder.py want <card_id> <0|1>`
-and `python trade_finder.py find`.
+The search only reads. An offer goes out only when the person presses «Отправить обмен» or sends it on the site.
+The buttons that need an answer are shown only with the setting trade_want_button: the program that reads this Telegram
+bot's updates has to answer them with `python trade_finder.py want <card_id> <0|1>`, `python trade_finder.py find` and
+`python trade_finder.py offer <user id> <my copy id> <their copy id>`.
 The site does the matching: /cards-filter/<owner>?is_trade=1&with_user=<other> with want=1 lists the owner's cards
 the other one wants (checked on known pairs, 2026-12-30).
 """
@@ -28,6 +28,7 @@ EVERY_SEC = 10 * 60
 MESSAGES_A_DAY = 5
 FORGET_DAYS = 30  # the same person is not looked at again sooner
 SEARCH_SEC = 120  # how long a search asked for by hand keeps trying
+BUSY = ("is_lock", "in_trade", "is_block_trade", "is_not_tradable")  # a card with any of these cannot be offered
 TRY_PAUSE, BUSY_PAUSE = 3, 20  # the site answers 429 when this search and the running bot together ask too often
 # Not in the settings: a search by hand is another process, and two processes writing the settings can undo each other
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "trade_finder.json")
@@ -48,7 +49,7 @@ def pairs(mine, theirs):
     def by_rank(cards):
         out = {}
         for c in cards:
-            if not any(int(c.get(k) or 0) for k in ("is_lock", "in_trade", "is_block_trade", "is_not_tradable")):
+            if not any(int(c.get(k) or 0) for k in BUSY):
                 out.setdefault(c.get("rank"), []).append(c)
         return out
     mine, theirs = by_rank(mine), by_rank(theirs)
@@ -98,6 +99,66 @@ def set_want(session, card_id, on):
         "X-CSRF-TOKEN": token, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json", "Referer": f"{SITE}/trades"})
     if answer.status_code != 200 or bool(answer.json()["is_created"]) != on:
         raise ValueError(f"not changed, HTTP {answer.status_code}")
+
+
+class Refused(Exception):
+    """The offer certainly did not go out; the text is for the person."""
+
+
+def _check_offer(session, uid, give, get):
+    """Both copies are still free and the person takes offers: returns the headers to send with, else raises."""
+    page = session.get(f"{SITE}/trades/offers/{uid}", timeout=10)
+    if page.status_code != 200 or is_anti_bot_page(page):
+        raise Refused("Сайт не ответил, обмен не отправлен. Нажми ещё раз.")
+    soup = BeautifulSoup(page.text, "html.parser")
+    form, token = soup.select_one(".trade[data-receiver-id]"), soup.select_one('meta[name="csrf-token"]')
+    if soup.select_one(".trade__block.info-block") or not form or form["data-receiver-id"] != str(uid) or not token:
+        raise Refused("Этот человек сейчас не принимает обмены.")
+    headers = {"X-CSRF-TOKEN": token["content"], "X-Requested-With": "XMLHttpRequest", "Accept": "application/json",
+               "Referer": f"{SITE}/trades/offers/{uid}"}
+    # The page's own two lists: mine and theirs
+    lists = [f["data-url"] for f in soup.select(".card-inventory-container--trade-creator .card-filter-form, "
+                                                ".card-inventory-container--trade-receiver .card-filter-form")]
+    for url, copy, gone in zip(lists, (give, get), ("Твоей карты уже нет или она занята.", "У человека уже нет этой карты или она занята.")):
+        answer = session.post(SITE + url, data={"page": 1, "per_page": 1, "card_user_id": copy}, headers=headers, timeout=10)
+        if answer.status_code != 200:
+            raise Refused("Сайт не ответил, обмен не отправлен. Нажми ещё раз.")
+        card = next((c for c in answer.json().get("data") or [] if str(c.get("id")) == str(copy)), None)
+        if not card or any(int(card.get(k) or 0) for k in BUSY):
+            raise Refused(gone)
+    if len(lists) != 2:
+        raise Refused("Страница обмена на сайте изменилась, отправь обмен сам.")
+    return headers
+
+
+def send_offer(session, uid, give, get):
+    """Offers my copy `give` for the person's copy `get`; returns the trade id. Raises Refused when it was not sent.
+    Any other error means it may have been sent."""
+    key, now = f"{uid}:{give}:{get}", int(time.time())
+    offers = {k: v for k, v in (DataManager.load_json(STATE_FILE).get("offers") or {}).items() if now - v["at"] < FORGET_DAYS * 86400}
+    if key in offers:
+        raise Refused("Этот обмен уже отправлен." if offers[key]["trade"] else
+                      "Прошлый раз сайт не ответил, обмен мог уйти. Проверь «Отправленные» на сайте.")
+    try:
+        headers = _check_offer(session, uid, give, get)
+    except Refused:
+        raise
+    except Exception as e:
+        raise Refused("Сайт не ответил, обмен не отправлен. Нажми ещё раз.") from e
+    # Remembered before sending: if the answer is lost, a second press must not send the same offer again
+    DataManager.save_json(STATE_FILE, {"offers": {**offers, key: {"at": now, "trade": None}}})
+    answer = session.post(f"{SITE}/trades/create", timeout=10, headers=headers, data={
+        "receiver_id": uid, "creator_card_ids[]": give, "receiver_card_ids[]": get})
+    if 400 <= answer.status_code < 500:
+        DataManager.save_json(STATE_FILE, {"offers": offers})
+        try:
+            reason = str(answer.json().get("message") or "")
+        except (ValueError, AttributeError):
+            reason = ""
+        raise Refused(f"Сайт не принял обмен: {reason or answer.status_code}"[:190])
+    trade = int(answer.json()["trade"]["id"])
+    DataManager.save_json(STATE_FILE, {"offers": {**offers, key: {"at": now, "trade": trade}}})
+    return trade
 
 
 class TradeFinderMixin:
@@ -204,10 +265,13 @@ class TradeFinderMixin:
         text = (f"🔎 <b>Обмен с {escape(name)}</b>\n\n<b>Получишь:</b> {line(get, v_get, uid)}\n\n"
                 f"<b>Отдашь:</b> {line(give, v_give, self.user_id)}\n\n⚖️ {summary}")
         # card_user_id: the site itself puts this card of theirs into the offer
-        # The link cannot put my card in too, so its name is copied with one tap for the search on that page
-        rows = [[{"text": "📋 Скопировать название моей карты", "copy_text": {"text": give["card_name"][:256]}}]] if give.get("card_name") else []
+        answered = DataManager.get_setting("trade_want_button", False)
+        if answered:
+            rows = [[{"text": "📨 Отправить обмен", "callback_data": f"mb_offer:{uid}:{give['id']}:{get['id']}"}]]
+        else:  # the link cannot put my card in too: its name is copied with one tap for the search on that page
+            rows = [[{"text": "📋 Скопировать название моей карты", "copy_text": {"text": give["card_name"][:256]}}]] if give.get("card_name") else []
         rows += [[{"text": "🤝 Открыть обмен", "url": f"{SITE}/trades/offers/{uid}?card_user_id={get['id']}"}]]
-        if DataManager.get_setting("trade_want_button", False):
+        if answered:
             rows.append([{"text": "🚫 Больше не хочу эту карту", "callback_data": f"mb_want:{get['card_id']}:0"}])
             rows.append([{"text": "🔎 Найти ещё", "callback_data": "mb_find"}])
         buttons = {"inline_keyboard": rows}
@@ -259,6 +323,12 @@ if __name__ == "__main__":
     load_dotenv()
     if sys.argv[1:] == ["find"]:
         find_now()
+    elif len(sys.argv) == 5 and sys.argv[1] == "offer":
+        try:
+            print(send_offer(site_session(), *map(int, sys.argv[2:])))
+        except Refused as e:
+            print(e)
+            sys.exit(3)
     elif len(sys.argv) == 4 and sys.argv[1] == "want" and sys.argv[3] in ("0", "1"):
         set_want(site_session(), int(sys.argv[2]), sys.argv[3] == "1")
     else:

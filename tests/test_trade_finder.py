@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import engine
-from trade_finder import BUSY_PAUSE, MESSAGES_A_DAY, TRY_PAUSE, find_now, is_fair, join_photos, pairs, parse_people, set_want
+from trade_finder import BUSY_PAUSE, MESSAGES_A_DAY, TRY_PAUSE, Refused, find_now, is_fair, join_photos, pairs, parse_people, send_offer, set_want
 
 PEOPLE = '''<div class="profile__friends">
 <a class="profile__friends-item profile__friends-item--online" data-user-id="7"><div class="profile__friends-name"> Аня </div></a>
@@ -74,6 +74,69 @@ class WantTests(unittest.TestCase):
 
     def test_bad_pictures_are_not_joined(self):
         self.assertIsNone(join_photos(b"x", b"y"))
+
+
+class OfferTests(unittest.TestCase):
+    PAGE = """<meta name="csrf-token" content="t"><div class="trade" data-receiver-id="7"></div>
+<div class="card-inventory-container--trade-creator"><div class="card-filter-form" data-url="/mine"></div></div>
+<div class="card-inventory-container--trade-receiver"><div class="card-filter-form" data-url="/theirs"></div></div>"""
+
+    def setUp(self):
+        self.state, self.sent, self.created = {}, [], Mock(status_code=200, json=lambda: {"trade": {"id": 55}})
+        self.cards = {"/mine": {"id": 10}, "/theirs": {"id": 20}}
+        for p in (patch("trade_finder.DataManager.load_json", side_effect=lambda f: dict(self.state)),
+                  patch("trade_finder.DataManager.save_json", side_effect=lambda f, d: self.state.update(d))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def offer(self, page=PAGE):
+        def post(url, data, **kw):
+            if url.endswith("/trades/create"):
+                self.sent.append(data)
+                if isinstance(self.created, Exception):
+                    raise self.created
+                return self.created
+            return Mock(status_code=200, json=lambda: {"data": [c for c in [self.cards[url[len("https://mangabuff.ru"):]]] if c]})
+        return send_offer(Mock(get=lambda url, **kw: Mock(status_code=200, text=page, headers={}, url=""), post=post), 7, 10, 20)
+
+    def test_the_two_cards_are_sent_once(self):
+        self.assertEqual(self.offer(), 55)
+        self.assertEqual(self.sent, [{"receiver_id": 7, "creator_card_ids[]": 10, "receiver_card_ids[]": 20}])
+        with self.assertRaisesRegex(Refused, "уже отправлен"):
+            self.offer()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_lost_answer_does_not_let_the_offer_go_twice(self):
+        self.created = OSError("timed out")
+        with self.assertRaises(OSError):
+            self.offer()
+        with self.assertRaisesRegex(Refused, "мог уйти"):
+            self.offer()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_refusal_is_told_and_may_be_tried_again(self):
+        self.created = Mock(status_code=422, json=lambda: {"message": "Лимит обменов"})
+        for _ in range(2):
+            with self.assertRaisesRegex(Refused, "Лимит обменов"):
+                self.offer()
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_failure_before_sending_is_told_as_not_sent(self):
+        with self.assertRaisesRegex(Refused, "не отправлен"):
+            send_offer(Mock(get=Mock(side_effect=OSError("timed out"))), 7, 10, 20)
+        self.assertEqual(self.state, {})
+
+    def test_nothing_is_sent_for_a_busy_card_or_a_closed_person(self):
+        closed = self.PAGE + '<div class="trade__block info-block">только друзьям</div>'
+        with self.assertRaises(Refused):
+            self.offer(closed)
+        self.cards["/theirs"] = None
+        with self.assertRaisesRegex(Refused, "У человека"):
+            self.offer()
+        self.cards["/mine"] = {"id": 10, "is_lock": 1}
+        with self.assertRaisesRegex(Refused, "Твоей"):
+            self.offer()
+        self.assertEqual((self.sent, self.state), ([], {}))
 
 
 class FinderTests(unittest.TestCase):
@@ -155,8 +218,9 @@ class FinderTests(unittest.TestCase):
     def test_the_unwant_button_needs_a_program_that_answers_it(self):
         self.saved["trade_want_button"] = True
         self.run_once({100: value(5), 200: value(6)})
-        _, _, (unwant,), (more,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        (send,), _, (unwant,), (more,) = self.bot.notifier.send_photo.call_args.kwargs["reply_markup"]["inline_keyboard"]
         self.assertEqual(more["callback_data"], "mb_find")
+        self.assertEqual(send["callback_data"], "mb_offer:7:1000:2000")  # copies, not catalogue cards
         self.assertEqual(unwant["callback_data"], "mb_want:200:0")  # the card I would get, by its catalogue number
 
     def test_a_search_by_hand_ignores_the_daily_limit_and_stops_at_the_first_trade(self):
