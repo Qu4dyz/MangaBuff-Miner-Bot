@@ -137,11 +137,14 @@ class TradeFinderMixin:
             raise error
         return False
 
+    def _people_seen(self):
+        return {uid: at for uid, at in (DataManager.load_json(STATE_FILE).get("seen") or {}).items()
+                if time.time() - at < FORGET_DAYS * 86400}
+
     def _try_to_find_trade(self):
         """One of my unlocked cards, one person who wants it, at most one message. True when it was sent."""
         state = DataManager.load_json(STATE_FILE)
-        seen = {uid: at for uid, at in (state.get("seen") or {}).items()
-                if time.time() - at < FORGET_DAYS * 86400}
+        seen = self._people_seen()
         me = int(self.user_id)
 
         # The number of my cards is remembered from the last try: one request instead of two
@@ -159,8 +162,9 @@ class TradeFinderMixin:
         uid, name = random.choice(people)
         theirs, _ = self._tradable(uid, me)
         mine = self._tradable(me, uid)[0] if theirs else []
-        seen[str(uid)] = int(time.time())
-        DataManager.save_json(STATE_FILE, {"seen": seen})
+        # Read again: the other search (by itself or by hand) may have remembered someone since the start of this try
+        # shortcut: two saves within the same few milliseconds can still lose one person, use a file lock if that shows up
+        DataManager.save_json(STATE_FILE, {"seen": {**self._people_seen(), str(uid): int(time.time())}})
         for give, get in pairs(mine, theirs)[:2]:
             if not self._alive():
                 return False

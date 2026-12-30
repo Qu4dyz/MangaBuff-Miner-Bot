@@ -1,5 +1,6 @@
 """Search for trades: no real requests."""
 import datetime
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -169,6 +170,16 @@ class FinderTests(unittest.TestCase):
         with patch("trade_finder.time", Mock(time=lambda: next(clock))), patch.object(self.bot, "_try_to_find_trade", return_value=False) as tries:
             self.assertFalse(self.bot.find_trade_now())
         self.assertEqual(tries.call_count, 2)
+
+    def test_a_person_remembered_by_the_other_search_is_kept(self):
+        post = self.bot.management_post
+
+        def meanwhile(url, data):
+            self.state["seen"] = {"55": int(time.time())}
+            return post(url, data)
+        self.bot.management_post = meanwhile
+        self.run_once({100: value(5), 200: value(6)})
+        self.assertEqual(set(self.state["seen"]), {"55", "7"})
 
     def test_a_busy_site_is_waited_out(self):
         sleep = Mock()
