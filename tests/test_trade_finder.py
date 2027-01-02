@@ -1,5 +1,6 @@
 """Search for trades: no real requests."""
 import datetime
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -181,7 +182,23 @@ class LockTests(unittest.TestCase):
             self.status, self.card["is_lock"] = status, lock
             self.bot._lock_received()
             self.assertEqual((self.locks, self.state["offers"]["7:10:20"]["done"]), ([], status))
-            self.bot.notifier.send_message.assert_not_called()
+            self.assertEqual(self.bot.notifier.send_message.call_count, status == "accepted")
+
+    def test_an_accepted_offer_is_told_once(self):
+        """2027-01-02: «прошёл, я её закрыл» was followed by «завершён» about the same trade."""
+        for on, tid, status, silent in ((True, "55", "accepted", True), (True, "55", "rejected", False),
+                                        (True, "56", "accepted", False), (False, "55", "accepted", False)):
+            with patch("trade_finder.DataManager.get_setting", return_value=on):
+                self.assertEqual(self.bot._lock_reports(tid, status), silent)
+
+            tracked = {tid: {"user_name": "R"}}
+            self.bot.notifier.reset_mock()
+            self.status, self.bot.running, self.bot._trade_lock = status, True, threading.Lock()
+            settings = {"trade_finder_enabled": on, "tracked_active_trades": tracked}
+            with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: settings.get(k, d)), \
+                    patch("engine.DataManager.set_setting"), patch("engine.time.sleep"):
+                self.bot._follow_live_trade(tid, self.bot.session, checks=1)
+            self.assertEqual(self.bot.notifier.notify_trade_status.called, not silent)
 
 
 class FinderTests(unittest.TestCase):

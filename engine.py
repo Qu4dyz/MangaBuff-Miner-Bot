@@ -1326,7 +1326,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                 if info is None:
                     return  # the page check already reported it
                 DataManager.set_setting("tracked_active_trades", tracked)
-            self.notifier.notify_trade_status(tid, info.get("user_name", "Пользователь"), status)
+            if not self._lock_reports(tid, status):
+                self.notifier.notify_trade_status(tid, info.get("user_name", "Пользователь"), status)
             self.log(f"ℹ️ Статус обмена #{tid} ({info.get('user_name', 'Пользователь')}): {status} — замечено сразу")
             return
         if failed:  # never silent: the page check will still report it, just later
@@ -1483,7 +1484,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         st = p_data.get("status")
                         u_name = t_info.get("user_name", "Пользователь")
                         if st in ("canceled", "accepted", "rejected"):
-                            self.notifier.notify_trade_status(active_tid, u_name, st)
+                            if not self._lock_reports(active_tid, st):
+                                self.notifier.notify_trade_status(active_tid, u_name, st)
                             self.log(f"ℹ️ Статус обмена #{active_tid} ({u_name}): {st}")
                             del tracked_active_trades[active_tid]
                     elif p_res.status_code in (404, 410):

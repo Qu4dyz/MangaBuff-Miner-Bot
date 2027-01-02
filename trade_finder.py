@@ -215,14 +215,23 @@ class TradeFinderMixin:
             if trade["status"] == "accepted":
                 copy = int(key.split(":")[2])  # a copy keeps its number when it changes hands
                 card = self._my_copy(copy)
+                who = (trade.get("other_user") or {}).get("name") or "Пользователь"
+                text = f"<b>Обмен с {escape(who)} прошёл</b>"
                 if card and not int(card.get("is_lock") or 0):
                     self.management_post(f"{SITE}/trades/lockCards", {"is_lock": 1, "card_ids[0]": copy}, mutation=True)
                     if not int((self._my_copy(copy) or {}).get("is_lock") or 0):
                         raise ValueError(f"card {copy} is still open")
-                    name, who = card.get("card_name") or "Карта", (trade.get("other_user") or {}).get("name") or "Пользователь"
+                    name = card.get("card_name") or "Карта"
                     self.log(f"🔒 Обмен с {who} прошёл, карта «{name}» закрыта.")
-                    self.notifier.send_message(f"🔒 <b>Обмен с {escape(who)} прошёл</b>\nКарта «{escape(name)}» у тебя, я её закрыл.")
+                    self.notifier.send_message(f"🔒 {text}\nКарта «{escape(name)}» у тебя, я её закрыл.")
+                else:  # closed by hand already, or gone again: still the only message about this trade
+                    self.notifier.send_message(f"🎉 {text}")
             _remember_offer(key, {**offer, "done": trade["status"]})
+
+    def _lock_reports(self, tid, status):
+        """Whether _lock_received tells about this trade, so that the usual status message is not sent as well."""
+        return (status == "accepted" and bool(DataManager.get_setting("trade_finder_enabled", False))
+                and any(str(o["trade"]) == str(tid) for o in (DataManager.load_json(STATE_FILE).get("offers") or {}).values()))
 
     def _my_copy(self, copy):
         cards = self.management_post(f"{SITE}/cards-filter/{int(self.user_id)}?is_trade=1",
