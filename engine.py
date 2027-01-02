@@ -38,6 +38,7 @@ from tg_notifier import MONTHS, get_notifier
 from arena import ArenaAutomationMixin, card_barred_response, replay_from_html, save_observation
 from club import ClubAutomationMixin
 from newyear import NewYearEventMixin
+from pet import PetCareMixin
 from trade_finder import TradeFinderMixin
 from trade_value import trade_values, value_text, verdict
 from seasonal import HalloweenEventMixin, SeasonalWatchMixin, SiteWatchMixin, event_enabled
@@ -138,7 +139,7 @@ class ManualFailed(str):
     """A manual-run summary that reports a failure (shown as an error, not a green tick)."""
 
 
-class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin, NewYearEventMixin,
+class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixin, SiteWatchMixin, HalloweenEventMixin, NewYearEventMixin, PetCareMixin,
                     TradeFinderMixin):
     _live_channel = None  # class defaults too: helpers and tests build the bot without __init__
     _trade_lock = threading.RLock()
@@ -4784,6 +4785,8 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                     self._run_module("site_watch", self.run_site_watch, 3 * 60)
                 if self.running and DataManager.get_setting("trade_finder_enabled", False):
                     self._run_module("trade_finder", self.run_trade_finder, 4 * 60)
+                if self.running and DataManager.get_setting("pet_care_enabled", False):
+                    self._run_module("pet", self.run_pet_care, 2 * 60)
                 if (self.running and event_enabled()
                         and time.time() - getattr(self, "_halloween_event_at", 0) >= 30 * 60):
                     self._halloween_event_at = time.time()
