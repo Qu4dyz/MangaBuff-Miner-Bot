@@ -122,6 +122,19 @@ class OfferTests(unittest.TestCase):
                 self.offer()
         self.assertEqual(len(self.sent), 2)
 
+    def test_a_busy_site_is_asked_again(self):
+        busy, self.created = Mock(status_code=429, json=lambda: {"message": "Too Many Attempts."}), None
+        answers = [busy, busy, Mock(status_code=200, json=lambda: {"trade": {"id": 55}})]
+        with patch("trade_finder.time.sleep") as sleep:
+            with patch.object(type(self), "created", property(lambda s: answers[len(s.sent) - 1], lambda s, v: None), create=True):
+                del self.__dict__["created"]
+                self.assertEqual(self.offer(), 55)
+                self.assertEqual([c.args[0] for c in sleep.call_args_list], [8, 15])
+                self.state.clear(); self.sent.clear(); answers[2] = busy
+                with self.assertRaisesRegex(Refused, "подождать"):
+                    self.offer()
+        self.assertEqual((len(self.sent), self.state["offers"]), (3, {}))  # may be pressed again
+
     def test_a_failure_before_sending_is_told_as_not_sent(self):
         with self.assertRaisesRegex(Refused, "не отправлен"):
             send_offer(Mock(get=Mock(side_effect=OSError("timed out"))), 7, 10, 20)

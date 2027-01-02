@@ -29,6 +29,7 @@ MESSAGES_A_DAY = 5
 FORGET_DAYS = 30  # the same person is not looked at again sooner
 SEARCH_SEC = 120  # how long a search asked for by hand keeps trying
 BUSY = ("is_lock", "in_trade", "is_block_trade", "is_not_tradable")  # a card with any of these cannot be offered
+OFFER_PAUSES = (8, 15)  # the button in Telegram waits 55 seconds at most
 TRY_PAUSE, BUSY_PAUSE = 3, 20  # the site answers 429 when this search and the running bot together ask too often
 # Not in the settings: a search by hand is another process, and two processes writing the settings can undo each other
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "trade_finder.json")
@@ -154,14 +155,20 @@ def send_offer(session, uid, give, get):
         raise Refused("Сайт не ответил, обмен не отправлен. Нажми ещё раз.") from e
     # Remembered before sending: if the answer is lost, a second press must not send the same offer again
     _remember_offer(key, {"at": now, "trade": None})
-    answer = session.post(f"{SITE}/trades/create", timeout=10, headers=headers, data={
-        "receiver_id": uid, "creator_card_ids[]": give, "receiver_card_ids[]": get})
+    for pause in OFFER_PAUSES + (0,):  # 429: turned away at the door, so the offer certainly did not go out
+        answer = session.post(f"{SITE}/trades/create", timeout=10, headers=headers, data={
+            "receiver_id": uid, "creator_card_ids[]": give, "receiver_card_ids[]": get})
+        if answer.status_code != 429 or not pause:
+            break
+        time.sleep(pause)
     if 400 <= answer.status_code < 500:
         _remember_offer(key, None)
         try:
             reason = str(answer.json().get("message") or "")
         except (ValueError, AttributeError):
             reason = ""
+        if answer.status_code == 429:
+            raise Refused("Сайт просит подождать: слишком много запросов. Обмен не отправлен, нажми через минуту.")
         raise Refused(f"Сайт не принял обмен: {reason or answer.status_code}"[:190])
     trade = int(answer.json()["trade"]["id"])
     _remember_offer(key, {"at": now, "trade": trade})
