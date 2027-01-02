@@ -219,6 +219,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         self._visit_ping_done_day = None
         self._tower_next_check_at = 0.0
         self._tower_ends_at = 0.0
+        self._tower_idle_since = None
         self._last_notif_poll_at = 0.0
         self._last_notif_page_at = 0.0
         # One-off module runs requested from the desktop app
@@ -3080,12 +3081,13 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception:
             return None
 
-    def _plan_tower_expedition(self, root, soup, payload):
+    def _plan_tower_expedition(self, root, soup, payload, training=False):
         """Pick the expedition from fresh server previews, no paid actions.
 
         Every difficulty x duration the page offers, then routes and orders for the three best.
         Rates are per real cycle: travel time plus the wait until the bot sends the squad again,
         so a short trip that comes back in the middle of the evening cup is not mistaken for a fast one.
+        training: the route that never goes up a floor but pays nearly the same crystals, for a squad too weak for the rest.
         """
         preview_url = root.get("data-preview-url")
         if not preview_url or len(payload.get("card_user_ids", [])) != 4:
@@ -3132,6 +3134,11 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                     values.append(value)
             return values
 
+        payload = dict(payload, route_type="training" if training else
+                       "frontier" if payload["route_type"] == "training" else payload["route_type"])
+        if training and "training" not in offered("route"):
+            return None
+
         def evaluate(candidate):
             """False only when the search must stop (error, rate limit, cancel)."""
             import math
@@ -3159,7 +3166,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
             label = (f"{candidate['difficulty_type']} {int(hours)}ч {candidate['route_type']}/{candidate['order_type']} "
                      f"{chance:.0f}% п/ч {progress / cycle:.2f} кр/ч ~{(low + high) / (2 * cycle):.0f}")
             why = ("предупреждение сайта" if data.get("warning") else f"шанс < {min_chance:.0f}%" if chance < min_chance
-                   else "нет прогресса" if progress <= 0 else "странный прогноз" if low < 0 or high < low else None)
+                   else "нет прогресса" if progress <= 0 and not training else "странный прогноз" if low < 0 or high < low else None)
             if why:
                 results[signature] = None
                 rejected.append(f"{label} — {why}")
@@ -3184,7 +3191,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         return None
             # 2. Route and order for the three most promising pairs
             leaders, pool = [], valid()
-            while pool and len(leaders) < 3:
+            while pool and len(leaders) < 3 and not training:
                 leader = pick(pool)
                 leaders.append(leader)
                 pool = [o for o in pool if pair(o) != pair(leader)]
@@ -3209,6 +3216,17 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
         except Exception as exc:
             self.log(f"⚠️ Башня: прогноз недоступен: {exc}")
             return None
+
+    def _watch_empty_tower(self, sent):
+        """Told once when nobody could be sent for 3 hours: on 2027-01-02 the tower was empty for 14 and only the log knew."""
+        if sent or DataManager.get_setting("tower_no_squad"):
+            self._tower_idle_since = None
+        elif self._tower_idle_since is None:
+            self._tower_idle_since = time.time()
+        elif 0 < self._tower_idle_since < time.time() - 3 * 3600:
+            self._tower_idle_since = 0  # told
+            self.notifier.notify_alert("башня пустует", "Больше трёх часов не получается отправить отряд. Загляни сам: "
+                                       '<a href="https://mangabuff.ru/tower">башня</a>', icon="🏰")
 
     def check_tower_expedition(self):
         """Check Abyss Tower (/tower), claim completed expeditions, and start a new one if idle."""
@@ -3376,6 +3394,10 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                         card_ids = site_squad
                         DataManager.set_setting("tower_squad", card_ids)
                         planned = self._plan_tower_expedition(root, soup, dict(payload, card_user_ids=card_ids))
+                    if planned is None and not self._module_cancelled():
+                        # 2027-01-02: the floor outgrew the squad (69% < 70%) and the tower stood empty for 14 hours
+                        self.log("🏰 Башня: рубеж отряду пока не по силам — иду в тренировку, кристаллы там почти те же")
+                        planned = self._plan_tower_expedition(root, soup, dict(payload, card_user_ids=card_ids), training=True)
                     payload = planned
                     if payload is None or self._module_cancelled():
                         return None
@@ -4718,7 +4740,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             and now_ts < self._tower_next_check_at
                         ):
                             tower_left_sec = max(60, cached_left)
-                        else:
+                        elif self._tower_ends_at or now_ts >= self._tower_next_check_at:  # nobody was sent: no rush to ask again
                             t_sec = self.check_tower_expedition()
                             if t_sec is not None and t_sec > 0:
                                 tower_left_sec = max(60, t_sec)
@@ -4733,6 +4755,7 @@ class MangaMinerBot(ArenaAutomationMixin, ClubAutomationMixin, SeasonalWatchMixi
                             else:
                                 self._tower_ends_at = 0.0
                                 self._tower_next_check_at = now_ts + random.randint(8 * 60, 12 * 60)
+                            self._watch_empty_tower(bool(t_sec))
 
                     self._run_module("tower", _mod_tower, 8 * 60)
 

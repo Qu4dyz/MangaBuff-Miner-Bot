@@ -659,6 +659,45 @@ class TowerPlannerTests(unittest.TestCase):
         self.assertEqual(chosen["difficulty_type"], "nightmare")
         self.assertEqual(chosen["route_type"], "frontier")
 
+    def test_a_squad_too_weak_for_the_frontier_goes_training(self):
+        """2027-01-02: the chance fell from 70% to 69% and the tower stood empty for 14 hours."""
+        page = ('<html><div class="mbf-abyss-tower" data-expedition-active="0" data-expedition-complete="0" data-selected-route="{route}"'
+                ' data-selected-card-ids="1,2,3,4" data-selected-duration="12" data-selected-difficulty="nightmare"'
+                ' data-preview-url="/p" data-start-url="/start">'
+                + "".join(f'<b data-tower-option="difficulty" data-value="{d}"></b>' for d in ("normal", "nightmare"))
+                + '<b data-tower-option="duration" data-value="12"></b><b data-tower-option="route" data-value="frontier"></b>'
+                + '<b data-tower-option="route" data-value="training"></b></div></html>')
+        for selected, frontier_chance, expected in (("frontier", .74, "training"), ("training", .74, "training"), ("training", 1.0, "frontier")):
+            started = []
+
+            def post(url, json=None, **kw):
+                if url == "/start":
+                    started.append(json)
+                    return Mock(status_code=200, json=lambda: {"data": {"remaining_seconds": 43200}})
+                hard, training = json["difficulty_type"] == "nightmare", json["route_type"] == "training"
+                ratio = .4 if hard else 1.0 if training else frontier_chance
+                return Mock(status_code=200, json=lambda: {"data": {
+                    "power_ratio": ratio, "estimated_progress": 0 if training else 9, "warning": "слабый отряд" if hard else None,
+                    "rewards": {"dark_crystals": {"min": 40000, "max": 48000}}}})
+            b = bot()
+            b.session = Mock(post=post, get=Mock(return_value=Mock(status_code=200, text=page.replace("{route}", selected))))
+            b.csrf_token, b.upgrade_tower_headquarters, b._module_cancelled = "t", Mock(), lambda: False
+            with patch("engine.DataManager.get_setting", side_effect=lambda k, d=None: False if k == "tower_temper_rotation" else d), \
+                    patch("engine.DataManager.set_setting"):
+                self.assertEqual(b.check_tower_expedition(), 43200)
+            self.assertEqual([(s["route_type"], s["difficulty_type"]) for s in started], [(expected, "normal")])
+
+    def test_an_empty_tower_is_told_once(self):
+        b = bot()
+        b._tower_idle_since, b.notifier = None, Mock()
+        with patch("engine.DataManager.get_setting", return_value=None), patch("engine.time.time") as clock:
+            for hour, told in ((0, 0), (2, 0), (4, 1), (9, 1)):
+                clock.return_value = 1e9 + hour * 3600
+                b._watch_empty_tower(False)
+                self.assertEqual(b.notifier.notify_alert.call_count, told)
+            b._watch_empty_tower(True)
+            self.assertIsNone(b._tower_idle_since)
+
     def test_short_trip_that_returns_during_the_cup_loses_to_a_long_one(self):
         chosen, _ = self.plan(18)      # 2 h from 18:30 comes back at 20:30, in the middle of the cup
         self.assertEqual(chosen["duration_minutes"], 720)
